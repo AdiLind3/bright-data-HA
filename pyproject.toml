@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "crawler"
+version = "0.1.0"
+description = "From-scratch async web crawler for a single domain."
+requires-python = ">=3.13"
+dependencies = [
+    "httpx",
+    "beautifulsoup4",
+    "lxml",
+    "Pillow",
+    "pypdf",
+    "pymediainfo",
+    "filetype",
+]
+
+# The core crawl is fully functional without these. `dev` holds the test tooling;
+# `llm` holds the optional, feature-flagged google-genai fallback for the `other`
+# bucket (needs an API key at runtime; off by default).
+[project.optional-dependencies]
+dev = ["pytest", "pytest-asyncio"]
+llm = ["google-genai"]
+
+[tool.setuptools]
+packages = ["crawler"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
