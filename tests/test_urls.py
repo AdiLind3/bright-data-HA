@@ -1,9 +1,8 @@
 # -*- coding: utf-8 -*-
 """Tests for crawler.urls — the pure dedup core (normalize + same_domain).
 
-Written test-first from PRD section 5 and PLAN_R1 section 3, before any
-implementation exists. These are pure synchronous functions: no async, no IO,
-no network. Each test names the behavior it pins and cites its PLAN_R1 case.
+Written test-first from PRD section 5 and PLAN_R1 section 3. Pure synchronous
+functions: no async, no IO. Each test names the behavior it pins.
 """
 
 from urllib.parse import urlsplit

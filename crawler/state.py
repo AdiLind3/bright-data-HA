@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""Shared crawl state — minimal for R2, extended in R4.
+"""Shared crawl state. Extended in R4 with the visited set, slug registry, etc.
 
 ``pause_until`` is the global 429 back-pressure deadline: the fetcher advances it and
-the worker loop (R4) throttles until then. R4 adds the visited set, slug registry, etc.
+the worker loop throttles until then.
 """
 
 from __future__ import annotations
@@ -18,9 +18,9 @@ class State:
     pause_until: float = 0.0
 
     def advance_pause(self, until: float) -> None:
-        """Push the pause deadline no earlier than ``until`` (advance, never stack).
+        """Advance the pause deadline to ``until`` if later; never stack.
 
-        ``max`` (not addition) keeps near-simultaneous 429s converged on one deadline
-        instead of compounding into the far future and stalling the crawl.
+        ``max`` (not addition) keeps near-simultaneous 429s on one deadline instead of
+        compounding into the far future and stalling the crawl.
         """
         self.pause_until = max(self.pause_until, until)

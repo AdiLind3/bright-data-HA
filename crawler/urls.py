@@ -1,44 +1,35 @@
 # -*- coding: utf-8 -*-
-"""Pure URL core: the single source of truth for the dedup key and crawl boundary.
+"""Pure URL functions: the single source of truth for the dedup key and crawl boundary.
 
-Two pure stdlib functions — no IO, no async. `normalize` is the ONLY producer of
-the dedup key; `same_domain` derives its hosts from `normalize` so host casing has
-a single source of truth and cannot drift.
+`normalize` produces the dedup key; `same_domain` derives its hosts from it, so host
+casing is defined in one place. No IO, no async.
 """
 
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 
 def normalize(url: str, base: str | None = None) -> str:
-    """Canonicalize `url` into the single dedup key.
+    """Canonicalize `url` into the dedup key used by both the visited-check and same_domain.
 
-    One job: produce the string used for BOTH the visited-check and same_domain.
-    - If `base` is given, resolve a relative `url` against it (absolute URLs
-      ignore base).
-    - Lowercase scheme and host; strip the fragment (#...); keep the query as-is;
-      leave the trailing slash untouched (/a != /a/).
+    If `base` is given, resolve a relative `url` against it. Lowercase scheme and host,
+    strip the fragment, keep the query, and leave the trailing slash untouched (/a != /a/).
     Returns the normalized absolute URL.
     """
-    # Resolve relative -> absolute first; urljoin leaves an already-absolute url
-    # unchanged, so absolute urls correctly ignore base.
+    # urljoin leaves an already-absolute url unchanged, so absolute urls ignore base.
     if base is not None:
         url = urljoin(base, url)
 
     parts = urlsplit(url)
 
-    # Lowercase scheme and host ONLY. For every in-scope input a straight
-    # netloc.lower() is exactly right: hosts are case-insensitive, ports are
-    # digits (no-op), and IPv6 literals are canonically lowercased. Userinfo
-    # (user:pass@) is the sole case .lower() would alter, and it is out of scope
-    # per PLAN_R1 section 1 (a crawler never follows credential-bearing links).
-    # This is preferred over rebuilding from parts.hostname, which strips IPv6
-    # brackets and drops the port/userinfo — more code and new bugs for a case
-    # that cannot occur. Path/query case is left untouched.
+    # Lowercase scheme and host only. netloc.lower() is correct for all in-scope input:
+    # hosts are case-insensitive, ports are digits, IPv6 literals are already lowercased.
+    # Userinfo is the only case it would alter, and is out of scope (a crawler never
+    # follows credential-bearing links). Path and query keep their case.
     scheme = parts.scheme.lower()
     netloc = parts.netloc.lower()
 
-    # Strip the fragment (empty string); keep path and query verbatim. An empty
-    # path stays empty because urlunsplit does not synthesize a trailing slash.
+    # Drop the fragment; keep path and query verbatim. An empty path stays empty
+    # because urlunsplit does not synthesize a trailing slash.
     return urlunsplit((scheme, netloc, parts.path, parts.query, ""))
 
 
@@ -48,8 +39,5 @@ def _host(url: str) -> str:
 
 
 def same_domain(url: str, seed: str) -> bool:
-    """True iff `url`'s host exactly equals `seed`'s host (both normalized, lowercased).
-
-    One job: the crawl-boundary predicate. Exact host match — no subdomain folding.
-    """
+    """True iff `url` and `seed` share the same host — exact match, no subdomain folding."""
     return _host(url) == _host(seed)

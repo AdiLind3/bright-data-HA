@@ -1,18 +1,16 @@
 # -*- coding: utf-8 -*-
 """Tests for crawler.fetcher — the retry / back-pressure state machine (PRD section 4).
 
-Written test-first from PLAN_R2 section 3 (cases 1-11) before any implementation
-exists. These are self-contained UNIT tests: they do NOT touch crawler.mock_api or
-the network. Every branch is pinned by injecting three seams into fetch_with_retry:
+Written test-first from PLAN_R2 section 3 (cases 1-11). Self-contained unit tests: no
+network, no mock_api. Three injected seams pin every branch of fetch_with_retry:
 
-  * a scripted fake ``fetch`` that returns a queued status sequence per call,
-  * a shared fake clock + fake ``sleep`` so waits are recorded and instant, and
+  * a scripted fake ``fetch`` returning a queued status sequence per call,
+  * a shared fake clock + fake ``sleep`` so waits are recorded and instant,
   * a deterministic ``rng`` so jitter is reproducible (0.0 = lower bound of a wait).
 
-We assert on the RECORDED fake-sleep durations, never on wall-clock time, so the
-suite runs instantly. We prefer asserting through the public ``fetch_with_retry``;
-the two pure helpers ``_decide`` / ``_wait_seconds`` get light, loosely-coupled
-direct tests because the plan requires that coverage.
+Assertions use the recorded fake-sleep durations, never wall-clock time. We test
+through the public ``fetch_with_retry``; ``_decide`` and ``_wait_seconds`` get light
+direct tests as the plan requires.
 """
 
 import base64

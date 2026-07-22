@@ -1,26 +1,19 @@
 # -*- coding: utf-8 -*-
 """Client — the thin async adapter over the live black-box endpoint (R2b).
 
-Single responsibility: transport plus envelope decode, nothing more. It performs
-one ``GET /fetch?url=<target>`` and hands back the decoded envelope
-``{"statusCode", "headers", "body"}``. It deliberately does NOT retry, classify a
-status, follow links, or persist anything — those concerns live in ``fetcher.py``,
-``processors.py`` and elsewhere. Keeping this layer thin lets the mock endpoint and
-the real one stay swap-in identical (Dependency Inversion).
+Single responsibility: transport plus envelope decode. It performs one
+``GET /fetch?url=<target>`` and returns the decoded envelope
+``{"statusCode", "headers", "body"}``; it does not retry, classify, follow links, or
+persist. Keeping it thin lets the mock and live endpoints stay swap-in identical.
 
-Wire-format assumption: the endpoint answers every call with a JSON envelope. The
-resource's real status lives INSIDE that JSON (``statusCode``), so we never call
-``raise_for_status()`` on the HTTP wrapper. ``body`` is base64-ASCII for real
-content and ``None`` for an error/empty status; we base64-decode it back to the
-original bytes, preserving ``None``.
+The resource's real status lives inside the JSON envelope (``statusCode``), so we
+never call ``raise_for_status()``. ``body`` is base64 for real content and ``None``
+for an error/empty status; we decode it back to bytes, preserving ``None``.
 
-Error-translation rationale: the retry layer that wraps this adapter
-(``fetcher.fetch_with_retry``) catches only stdlib ``(ConnectionError,
-TimeoutError, OSError)``. So we translate httpx transport failures at this boundary
--- a timeout to ``TimeoutError`` and any other transport error to ``ConnectionError``
--- so the raw httpx exception never escapes and every transient network failure is
-seen by the retry policy. Only the network call is wrapped; a JSON/parse bug must
-surface normally rather than be mislabeled as a transport error.
+httpx transport failures are translated at this boundary — timeouts to
+``TimeoutError``, other transport errors to ``ConnectionError`` — because the retry
+layer (``fetcher.fetch_with_retry``) only catches stdlib exceptions. Only the network
+call is wrapped, so a JSON/parse bug still surfaces instead of being mislabeled.
 """
 
 from __future__ import annotations
@@ -39,8 +32,8 @@ _DEFAULT_BASE = "http://mock-api.mock.com/fetch"
 def _decode_body(raw: str | None) -> bytes | None:
     """Base64-decode the envelope body, preserving ``None``.
 
-    Uses ``raw is None`` (not truthiness): an empty 200 body arrives as ``""``,
-    which is real content and must decode to ``b""`` rather than collapse to None.
+    Uses ``raw is None``, not truthiness: an empty 200 body arrives as ``""`` and must
+    decode to ``b""`` rather than collapse to None.
     """
     return None if raw is None else base64.b64decode(raw)
 
@@ -48,9 +41,8 @@ def _decode_body(raw: str | None) -> bytes | None:
 async def fetch_url(url, *, session=None, base: str = _DEFAULT_BASE) -> dict:
     """Fetch ``url`` through the black-box endpoint and return its decoded envelope.
 
-    Passes the target via ``params={"url": url}`` so httpx percent-encodes it exactly
-    once. Uses the injected ``session`` when given (a shared client in real runs);
-    otherwise opens a short-lived ``AsyncClient`` for this one call. Returns
+    Passes the target via ``params`` so httpx percent-encodes it exactly once. Reuses an
+    injected ``session`` when given, else opens a short-lived ``AsyncClient``. Returns
     ``{"statusCode": int, "headers": dict, "body": bytes | None}``.
     """
     async with _client(session) as client:
@@ -74,10 +66,9 @@ async def fetch_url(url, *, session=None, base: str = _DEFAULT_BASE) -> dict:
 def _client(session):
     """Return the async context manager the caller should ``async with``.
 
-    Keeps the request/parse logic single-sourced (DRY): an injected ``session`` is
-    wrapped in ``nullcontext`` so the caller's ``async with`` leaves it open (its
-    lifecycle is the caller's), while the fallback ``AsyncClient`` is a fresh one the
-    caller's ``async with`` opens and closes.
+    An injected ``session`` is wrapped in ``nullcontext`` so the caller's ``async with``
+    leaves it open (its lifecycle is the caller's); the fallback ``AsyncClient`` is a
+    fresh one the caller opens and closes.
     """
     if session is not None:
         return contextlib.nullcontext(session)

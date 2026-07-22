@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """Fetcher — the single retry / back-pressure state machine (PRD section 4).
 
-``fetch_with_retry`` wraps the injected black-box endpoint with the project's one
-retry policy and returns a ``FetchResult``. HTTP outcomes come back as values, never
-exceptions, so a bad URL can never crash a worker. 429 is global and free; 500 is
-local and budgeted. The only sleep is the injected ``sleep`` seam.
+``fetch_with_retry`` wraps the injected endpoint with the one retry policy and returns
+a ``FetchResult``. HTTP outcomes are returned as values, never raised, so a bad URL
+cannot crash a worker. 429 back-pressure is global and unbudgeted; 500 retries consume
+a per-request budget.
 """
 
 from __future__ import annotations
@@ -21,13 +21,12 @@ from crawler.state import State
 
 logger = logging.getLogger(__name__)
 
-# Jitter (0..20% above base) decorrelates workers that failed in lockstep so they do
-# not retry in phase. rng()==0.0 yields exactly the base wait.
+# Jitter (0..20% above base) decorrelates workers that failed in lockstep.
 _JITTER_FRACTION = 0.2
 
 _RETRY_AFTER = "retry-after"
 
-# 429 is global and free, so its fallback backoff must not depend on the local 500 budget.
+# Fixed attempt number for 429 backoff: it is global, so it must not use the 500 budget.
 _BACKPRESSURE_ATTEMPT = 1
 
 
@@ -51,10 +50,10 @@ class Decision(enum.Enum):
 
 
 def _decide(status: int) -> Decision:
-    """Map an HTTP status to its action. The only place status branching lives.
+    """Map an HTTP status to its action — the only place status branching lives.
 
-    Unknown statuses are treated as transient RETRY (bounded by the budget) rather than
-    permanent, so a surprise code never drops a page the endpoint might serve on retry.
+    Unknown statuses are treated as transient RETRY, not permanent, so a surprise code
+    never drops a page the endpoint might serve on retry.
     """
     if status == 200:
         return Decision.RETURN
@@ -82,7 +81,7 @@ def _wait_seconds(
     """Seconds to wait before the next attempt: Retry-After first, else capped backoff.
 
     The base is clamped to [0, cap] before jitter so a hostile or negative Retry-After
-    can neither exceed the cap nor produce a negative sleep, and rng()==0.0 returns base.
+    can neither exceed the cap nor produce a negative sleep.
     """
     retry_after = _retry_after_seconds(headers)
     base = retry_after if retry_after is not None else float(2 ** attempt)
@@ -104,10 +103,10 @@ async def fetch_with_retry(
 ) -> FetchResult:
     """Fetch ``url`` through the duck-typed ``fetch``, applying the one retry policy.
 
-    ``sleep`` / ``now`` / ``rng`` are injectable seams (real defaults) so production
-    callers pass none and tests pin every branch. ``attempt`` is the per-request budget
-    for 500s and transport errors; a 429 consumes none of it. 429 retries are capped by
-    ``max_backpressure_attempts``. We sleep before a retry, never after giving up.
+    ``sleep`` / ``now`` / ``rng`` are injectable seams so tests can pin every branch.
+    ``max_attempts`` budgets 500s and transport errors; 429s consume no budget but are
+    capped by ``max_backpressure_attempts``. We sleep before a retry, never after
+    giving up.
     """
     attempt = 0
     backpressure_attempts = 0
@@ -118,7 +117,7 @@ async def fetch_with_retry(
             envelope = await fetch(url)
         except (ConnectionError, TimeoutError, OSError) as exc:
             # Narrow on purpose: only transport failures are transient, so a real bug
-            # (e.g. a KeyError parsing the envelope) still surfaces instead of hiding here.
+            # (e.g. a KeyError parsing the envelope) still surfaces.
             attempt += 1
             if attempt >= max_attempts:
                 logger.info("fetch %s exhausted after %d transport errors", url, attempt)

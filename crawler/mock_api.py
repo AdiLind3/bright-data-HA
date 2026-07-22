@@ -1,16 +1,12 @@
 """In-memory mock of the black-box HTTP endpoint (``GET /fetch?url=``).
 
-This is our injectable stub of the endpoint the crawler fetches through. It mirrors
-the live wire shape exactly (see ``client.py``, R2b): a call returns
-``{"statusCode", "headers", "body"}`` where ``body`` is base64-encoded bytes for a
-successful response and ``None`` for an error status. Real and mock are swap-in
-identical, so the crawler never knows which one it is talking to.
+An injectable stub of the endpoint the crawler fetches through. It mirrors the live
+wire shape exactly (see ``client.py``): a call returns ``{"statusCode", "headers",
+"body"}`` where ``body`` is base64 bytes on success and ``None`` on error. Mock and
+live are swap-in identical, so the crawler cannot tell them apart.
 
-Deliberately minimal for R0. It grows in R2, where ``test_fetcher`` drives the
-retry/back-pressure state machine against scripted failure sequences: the same URL
-can return different status codes across attempts (429 then 200, 500 x3 then fail) -
-exactly what the graded retry logic must handle.
-
+Supports scripted failure sequences so a single URL can return different codes across
+attempts (429 then 200, 500 x3 then fail) — the case the retry logic must handle.
 Stdlib only.
 """
 
@@ -31,9 +27,8 @@ _NOT_FOUND = 404
 class MockEndpoint:
     """A deterministic, injectable stand-in for the fetch endpoint.
 
-    One responsibility: given a URL, return the endpoint envelope. Content for 200s
-    and scripted failure sequences are registered up front by the test/harness; the
-    endpoint holds no global state and does no real IO.
+    Given a URL, returns the endpoint envelope. 200 content and scripted failure
+    sequences are registered up front by the test/harness; no global state, no real IO.
     """
 
     # url -> (content_type, raw body bytes) for deterministic 200 responses.
@@ -46,20 +41,18 @@ class MockEndpoint:
         self._content[url] = (content_type, body)
 
     def script_failures(self, url: str, statuses: list[int]) -> None:
-        """Queue status codes returned for ``url``, one per call, before fallback.
+        """Queue status codes returned for ``url``, one per call (e.g. ``[429, 500, 200]``).
 
-        Lets a single URL return different codes across attempts (e.g.
-        ``[429, 500, 200]``). When the queue is drained, :meth:`fetch` falls back to
-        the registered 200 content (or 404 if the URL is unknown).
+        When the queue drains, :meth:`fetch` falls back to the registered 200 content,
+        or 404 if the URL is unknown.
         """
         self._scripted[url] = list(statuses)
 
     async def fetch(self, url: str) -> dict:
         """Return the endpoint envelope for ``url``.
 
-        This is the duck-typed callable the fetcher depends on (Dependency
-        Inversion): the crawler is handed ``endpoint.fetch`` and cannot tell the mock
-        from the live client. Awaitable but non-blocking.
+        The duck-typed callable the fetcher depends on: the crawler is handed
+        ``endpoint.fetch`` and cannot tell mock from live. Awaitable but non-blocking.
         """
         await asyncio.sleep(0)  # yield control; keep the coroutine truly async
 

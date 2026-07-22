@@ -1,20 +1,15 @@
 # -*- coding: utf-8 -*-
 """Tests for crawler.client — the thin async live-endpoint adapter (R2b).
 
-Written test-first from the R2b spec before any implementation exists. These are
-self-contained UNIT tests: they do NOT touch the network. We inject an
-``httpx.MockTransport(handler)`` into an ``httpx.AsyncClient`` and pass that client
-in as the ``session=`` seam, so every branch of ``fetch_url`` is pinned offline.
+Written test-first from the R2b spec. Self-contained unit tests: no network. An
+``httpx.MockTransport`` is injected via the ``session=`` seam so every branch of
+``fetch_url`` is pinned offline. The tests assert that ``fetch_url``:
 
-What ``fetch_url`` must do (pinned below):
-  * GET ``base?url=<target>`` with the target passed via httpx ``params={"url": url}``
-    so it is percent-encoded EXACTLY ONCE.
-  * Parse ``response.json()`` as the envelope ``{"statusCode", "headers", "body"}`` and
-    return it, with ``body`` base64-DECODED to ``bytes`` (``None`` preserved), and
-    ``headers`` as a plain ``dict``. It does NOT act on ``statusCode``.
-  * TRANSLATE transport errors to stdlib types: an httpx timeout -> ``TimeoutError``;
-    any other httpx transport error -> ``ConnectionError``. The raw httpx exception
-    must never escape.
+  * GETs ``base?url=<target>`` with the target percent-encoded exactly once,
+  * returns the envelope with ``body`` base64-decoded to ``bytes`` (``None`` preserved)
+    and ``headers`` as a plain ``dict``, without acting on ``statusCode``,
+  * translates transport errors to stdlib types: timeout -> ``TimeoutError``, any other
+    -> ``ConnectionError``, so the raw httpx exception never escapes.
 """
 
 import base64
