@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Header Lie Page</title>
+</head>
+<body>
+    <h1>Header Lie Page</h1>
+    <p>This file is HTML content but served with Content-Type image/jpeg.</p>
+</body>
+</html>
