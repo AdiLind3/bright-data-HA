@@ -24,3 +24,19 @@ and code reviewer. Transcripts live under `ai-transcripts/`.
   and deliberately not actioned - the in-place consumption is the intended stateful
   behavior that lets a URL return different codes across retry attempts. Saved under
   `.gemini/reviews/` (gitignored).
+
+## 2026-07-22 - R1 (pure URL core, test-first)
+
+- Separation of duties per CLAUDE.md section 3: a **test-author** Claude subagent wrote
+  `tests/test_urls.py` (20 test instances from PRD section 5 / PLAN_R1) plus a red
+  `NotImplementedError` stub `crawler/urls.py`; confirmed red for the right reason. A
+  **separate implementer** Claude subagent then wrote `crawler/urls.py` to green all 20
+  without editing the tests. Empty-path decision pinned by test: `normalize("http://x.com")`
+  stays `http://x.com` (no forced slash).
+- R1 section-5 review (Gemini gemini-2.5-pro): no critical findings. One warning
+  (`netloc.lower()` also lowercases userinfo) reviewed and kept - it is correct for every
+  in-scope input (userinfo is out of scope per PLAN_R1 section 1) and more robust for IPv6
+  than the suggested alternative; addressed by making the scope decision explicit in a code
+  comment. Two suggestions (extra port/userinfo tests; inline the `_host` helper) declined
+  with rationale (minimal-tests directive; readability of the named helper). Saved under
+  `.gemini/reviews/` (gitignored).
