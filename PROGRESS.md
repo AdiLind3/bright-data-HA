@@ -1,22 +1,34 @@
 # PROGRESS — Web Crawler
 
-_Last updated: 2026-07-22 · Current phase: R3 (content/processors/llm_fallback) implemented + reviewed, UNCOMMITTED_
+_Last updated: 2026-07-22 · Current phase: R4 (crawler orchestration + SQLite store + CLI) implemented + Gemini-reviewed (2 passes), UNCOMMITTED_
 
 ## Current state (one paragraph)
-**R0-R2b + the e2e harness are committed to `main`; R3 is now fully implemented, test-first, and
-Gemini-reviewed but NOT yet committed** (awaiting permission). R3 added five files:
-`crawler/models.py` (`ManifestRecord` + `OtherDescriptor`, the shared DRY home), `crawler/content.py`
-(pure `classify` — header -> URL-ext -> `filetype` magic-sniff -> `other`, never raises),
-`crawler/processors.py` (`build_filename` + async `process`: route -> save -> extract -> record, every
-blocking call via `asyncio.to_thread`, degrade-to-null), `crawler/llm_fallback.py` (batched
-`google-genai` `other`-classifier: `describe_other`, `classify_other_batch`, `relabel_and_reextract`;
-feature-flagged, degrades to `{}`), and a small `crawler/state.py` extension (`used_slugs`,
-`pending_other`). **28 new R3 tests were written first by a test-author subagent** (test_content 9,
-test_filenames 6, test_processors 7, test_llm_fallback 6) + tiny fixtures (pixel.png, onepage.pdf,
-small.html) — **all 28 green**. Full suite: **90 passed, 4 failed**; the 4 failures are all
-`test_eval.py` and are pre-existing (`No module named crawler.cli` — pending the R4/R5 CLI), NOT R3
-regressions (verified against the R3-stashed baseline). Gemini (pro) review passed with 1 Critical
-(relabel idempotency), 2 Minor (magic-sniff local guard + DRY), 1 Nit — all four addressed.
+**R0-R3 are committed to `main`** (R3a/R3b are `9670f81`/`aedc83a`; PROGRESS.md was stale about this).
+**R4 (the full scope: `crawler.py` + `store.py` + `cli.py`/`manifest.py`/`__main__.py`) is now fully
+implemented, test-first, and Gemini-reviewed across two passes — all findings addressed — but NOT yet
+committed** (awaiting permission). New: `crawler/crawler.py` (bounded worker pool over one
+`asyncio.Queue`, the synchronous visited check-and-add, global 429 pause honored via a re-checking
+wait loop, end-of-run LLM drain), `crawler/store.py` (SQLite write-through: `urls`+`metadata` tables +
+a `records` view for the harness; every write via `asyncio.to_thread`, swallowed on failure),
+`crawler/manifest.py` (derives `manifest.json` from the in-memory records, paths relative to
+`--out-dir`), `crawler/cli.py`+`crawler/__main__.py` (`python -m crawler.cli`, one shared
+`httpx.AsyncClient` for the whole crawl), and `crawler/client.py` gained `fetch_direct` (plain-HTTP
+adapter for the fixture server, base64-body-shaped like `mock_api` so `fetch_with_retry`'s own decode
+stays the only decode). `crawler/state.py` gained `visited: set[str]`.
+**Two R3 prerequisite fixes were required and made test-first**, each its own subagent pair: (1)
+`content.classify` — an HTML-body-sniff override so a lying binary `Content-Type` (e.g. `image/jpeg`
+on an HTML body) still classifies `html` (the `header_lie.jpg` e2e case); (2) `processors._video_meta`
+— an `mvhd`-box duration fallback matching the oracle's own fallback, for synthetic MP4 fixtures
+`pymediainfo` can't read. The Axis-1 oracle/harness tension was resolved by **fixing the oracle**
+(`on_domain_urls` now excludes error routes, saved-only) per your decision.
+**Full suite: 125 passed, 0 failed** — all 5 `test_eval.py` e2e tests now green (previously 4 red on
+`No module named crawler.cli`).
+**Gemini review, pass 1**: 2 Major (no shared HTTP session across a crawl; worker always called
+`store.mark_saved` even when `process()` itself reported `status="failed"`, causing DB/manifest
+drift), 2 Minor (429 wait didn't re-check after an extended pause; `store._read_records_sync` could
+leak `row_factory=sqlite3.Row` on a mid-query exception), 1 Nit (JSON decode not off-thread in the
+pre-existing `fetch_url`, left as a follow-up, out of R4 scope). **Pass 2** (test-first fixes for all
+4): verified FIXED, no new issues, verdict SHIP.
 
 ## Done
 - [x] Planning docs (requirements / findings / PRD / roadmap / R1-R5 deep dives) — committed
@@ -26,22 +38,27 @@ regressions (verified against the R3-stashed baseline). Gemini (pro) review pass
 - [x] e2e black-box harness + fixture site — committed (`eef0ba6`)
 - [x] R2 429 back-pressure cap (`max_backpressure_attempts`) + tests — committed (`8b8d103`)
 - [x] R2b `client.py` live-endpoint adapter + 11 tests — committed (`a15adce`)
-- [x] R3 plan approved (`~/.claude/plans/role-you-are-a-serialized-kernighan.md`)
 - [x] R3 tests-first (28 tests + fixtures) + implementation + Gemini review + findings addressed
-      — **uncommitted**, green (28/28)
+      — committed (`9670f81`, `aedc83a`)
+- [x] R4 plan approved (`~/.claude/plans/role-you-are-a-compressed-llama.md`)
+- [x] R4 tests-first (crawler/state/store/cli, ~34 new tests) + implementation + 2 Gemini review
+      passes + findings addressed — **uncommitted**, full suite green (125/125)
 
 ## In progress
-- [ ] Commit R3 (awaiting permission), split by concern:
-      `R3a content+filenames+models`, `R3b processors+metadata+state`, `R3c batched LLM other-classifier`.
+- [ ] Commit R4 (awaiting permission), split by concern:
+      `R3-prereq: header-lie classify fix`, `R3-prereq: video mvhd duration fallback`,
+      `R4a crawler orchestration + dedup/termination`, `R4b SQLite write-through store`,
+      `R4c CLI + entrypoint + manifest + feature flag + oracle fix`, plus the small
+      cli/crawler/store review-fix diffs folded into their respective splits.
 
 ## Next step
-- On permission: stage + commit the three R3 splits, then start **R4** (`crawler.py` worker loop +
-  `store.py` SQLite + `cli.py`) — which also unblocks the 4 pending `test_eval` failures
-  (`No module named crawler.cli`).
+- On permission: stage + commit the R4 splits above, then start **R5** (whatever remains beyond the
+  full-R4 scope already pulled forward here — check `plans/PLAN_R5_manifest_cli.md` for anything not
+  already covered: `--llm-fallback` end-to-end smoke test, README/AI_WORKLOG deliverables per A13).
 
 ## Open questions / decisions pending
-- Handling of untracked R3-R5 drafts: stash (`git stash -u` recoverable reference) or delete?
-- Harness `test_eval` error-URL expectation: should error endpoints count as discovered-but-not-saved
-  (fix the assertion) or is the oracle definition of `on_domain_urls` wrong? Decide before R4/R5.
 - Transcript export mechanism for Claude Code sessions not yet chosen (decide before R6).
-- Manifest: serialize `links` per HTML record or just `link_count`? — decide in R5 review.
+- Manifest: serialize `links` per HTML record or just `link_count`? — currently just `link_count`
+  (matches `ManifestRecord.to_dict()`); revisit only if a future axis needs raw links.
+- Nit from Gemini pass 1 (JSON decode not off-thread in `client.fetch_url`) — pre-existing R2b code,
+  not touched; consider as a small follow-up, not blocking.
