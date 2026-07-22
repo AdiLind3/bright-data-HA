@@ -31,6 +31,31 @@ def test_header_image_beats_html_extension():
     assert classify(PNG_BYTES, {"Content-Type": "image/png"}, "https://x.com/x.html") == ("image", ".png")
 
 
+def test_html_body_overrides_lying_image_header():
+    """Header lie (A11): an HTML body served as image/jpeg on a .jpg URL sniffs to HTML.
+
+    This is the exact header_lie.jpg harness fixture: a real HTML page fronted by a binary
+    Content-Type. An unmistakable HTML body must win over the lying header, not become image.
+    """
+    assert classify(HTML_BYTES, {"Content-Type": "image/jpeg"}, "https://x.com/header_lie.jpg") == ("html", ".html")
+
+
+def test_html_body_override_does_not_over_fire_on_real_image():
+    """Guard: a genuine PNG body under a (wrong) image/jpeg header stays image, not html.
+
+    Only bodies that genuinely start with HTML may override the header; real binary bytes
+    must not be dragged to ("html", ".html") by the new sniff.
+    """
+    result_type, _ext = classify(PNG_BYTES, {"Content-Type": "image/jpeg"}, "https://x.com/photo.jpg")
+    assert result_type == "image"
+
+
+def test_html_body_without_doctype_and_leading_space_overrides_header():
+    """A `<html>`-lead body (no doctype, leading whitespace/BOM) still sniffs as HTML over a video header."""
+    body = b"\xef\xbb\xbf   \n<html><head></head><body>hi</body></html>"
+    assert classify(body, {"Content-Type": "video/mp4"}, "https://x.com/clip.mp4") == ("html", ".html")
+
+
 def test_header_pdf_and_video():
     """application/pdf -> pdf; video/mp4 -> video, both decided purely by header."""
     assert classify(b"%PDF-1.4", {"Content-Type": "application/pdf"}, "https://x.com/a") == ("pdf", ".pdf")

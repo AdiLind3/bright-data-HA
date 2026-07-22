@@ -2,10 +2,12 @@
 """Pure content classification (PRD section 6). No IO, never raises.
 
 ``classify`` maps already-fetched bytes to ``(type, ext)`` through a strict layered chain:
-Content-Type header -> URL extension -> magic-byte sniff -> ``other``. The header is
-primary and beats a lying URL extension (A11). ``filetype`` cannot sniff HTML/text, so a
-generic-header HTML page with no ``.html`` extension falls to ``other`` (the LLM pass
-rescues it later) -- this is intended, not a bug.
+unmistakable-HTML-body sniff -> Content-Type header -> URL extension -> magic-byte sniff
+-> ``other``. An unmistakable HTML body wins first: this is the "Content-Type lies" case
+(A11) where a real HTML page is fronted by a binary Content-Type (e.g. ``header_lie.jpg``
+served as ``image/jpeg``). Otherwise the header is primary and beats a lying URL extension.
+``filetype`` cannot sniff HTML/text, so a generic-header HTML page with no ``.html``
+extension falls to ``other`` (the LLM pass rescues it later) -- this is intended, not a bug.
 """
 
 from __future__ import annotations
@@ -108,6 +110,34 @@ def _from_url_extension(url: str) -> tuple[str, str] | None:
     return (mapped, suffix)
 
 
+# Optional UTF-8 byte-order mark that may precede an HTML document's leading markup.
+_UTF8_BOM = b"\xef\xbb\xbf"
+
+# The unmistakable lead-ins of an HTML document, matched case-insensitively on a short prefix.
+_HTML_LEADS = (b"<!doctype html", b"<html")
+
+
+def _looks_like_html(body: bytes | None) -> bool:
+    """True iff ``body`` unmistakably begins as HTML. Pure and defensive; never raises.
+
+    Strips an optional leading UTF-8 BOM and ASCII leading whitespace, then checks whether a
+    short lowercased prefix starts with ``<!doctype html`` or ``<html``. This is the single
+    source of truth for HTML sniffing, used to let a genuine HTML body override a lying binary
+    Content-Type (A11). None/empty bodies -> False.
+    """
+    if not body:
+        return False
+    try:
+        head = body
+        if head.startswith(_UTF8_BOM):
+            head = head[len(_UTF8_BOM):]
+        head = head.lstrip()
+        prefix = head[:len(b"<!doctype html")].lower()
+        return prefix.startswith(_HTML_LEADS)
+    except Exception:  # pragma: no cover - defensive: sniffing must never raise
+        return False
+
+
 def _safe_guess(body: bytes | None):
     """``filetype.guess`` guarded so a malformed byte sequence yields None, not a raise.
 
@@ -147,11 +177,17 @@ def _from_magic(body: bytes | None) -> tuple[str, str] | None:
 def classify(body: bytes | None, headers: Mapping[str, str], url: str) -> tuple[str, str]:
     """Return ``(type, ext)`` for a fetched response. Pure; never raises.
 
-    Layered in strict priority: header -> URL extension -> magic sniff -> ``other``. The
-    ``ext`` follows the deciding layer and is always non-empty (canonical per type, the
-    url's own suffix, or ``.bin`` for a truly unknown ``other``).
+    Layered in strict priority: unmistakable-HTML-body sniff -> header -> URL extension ->
+    magic sniff -> ``other``. An unmistakable HTML body wins first so a real HTML page fronted
+    by a lying binary Content-Type (A11) routes to HTML rather than image/video. The ``ext``
+    follows the deciding layer and is always non-empty (canonical per type, the url's own
+    suffix, or ``.bin`` for a truly unknown ``other``).
     """
     try:
+        if _looks_like_html(body):
+            logger.debug("classify %s -> html by body sniff (Content-Type lies)", url)
+            return ("html", ".html")
+
         media_type = _header_media_type(headers)
         if media_type is not None:
             decided = _from_header(media_type)
