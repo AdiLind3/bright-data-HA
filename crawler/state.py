@@ -19,6 +19,11 @@ class State:
     # Monotonic-clock deadline (seconds) to throttle until after a 429; 0.0 means none.
     pause_until: float = 0.0
 
+    # Dedup ledger: every normalized URL enqueued for crawling. The worker's check-and-add
+    # on this set is a plain synchronous membership test + add (no await between them), so
+    # a target linked by many parents is enqueued exactly once (CLAUDE.md section 6).
+    visited: set[str] = field(default_factory=set)
+
     # Filename disambiguation registry: every chosen slug is recorded here so a later
     # asset that sanitizes to the same base gets a numeric suffix instead of overwriting.
     used_slugs: set[str] = field(default_factory=set)
