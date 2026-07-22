@@ -16,7 +16,7 @@ from pathlib import Path
 from crawler.fetcher import FetchResult
 from crawler.state import State
 from crawler.urls import normalize
-from crawler.processors import _video_meta, process
+from crawler.processors import _html_meta, _video_meta, process
 from tests.fixtures.generate_binary_assets import generate_intro_mp4
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -112,6 +112,97 @@ async def test_record_normalized_url_matches_normalize(tmp_path):
     url = "https://x.com/page.html"
     record = await process(_result(url, "text/html", HTML_BODY), tmp_path, State())
     assert record.normalized_url == normalize(url)
+
+
+# --- _html_meta: image/video asset discovery ----------------------------------------------
+#
+# Root-cause bug found during live investigation: _html_meta only ever looked at <a href>
+# anchors, so <img src>, <video src>, and <source src> (nested inside <video>/<picture>) were
+# never surfaced as links. Real crawl logs against ynet.co.il and telechofesh.co.il confirmed
+# zero images/videos were ever fetched despite genuinely existing in the page HTML (e.g.
+# <img src="https://telechofesh.co.il/wp-content/uploads/2014/06/foo.jpeg">). These tests
+# assert _html_meta also extracts asset src URLs, in addition to the existing anchor hrefs.
+
+
+ASSET_HTML_BODY = (
+    b"<!doctype html><html><head><title>Assets</title></head><body>"
+    b'<a href="https://example.com/page">anchor</a>'
+    b'<img src="https://example.com/photo.jpg">'
+    b'<video src="https://example.com/clip.mp4"></video>'
+    b"<video>"
+    b'<source src="https://example.com/clip.webm">'
+    b"</video>"
+    b"<picture>"
+    b'<source src="https://example.com/photo.avif">'
+    b'<img src="https://example.com/photo-fallback.jpg">'
+    b"</picture>"
+    b"</body></html>"
+)
+
+
+def test_html_meta_extracts_img_src():
+    """<img src="..."> URLs are surfaced as links, not just <a href> anchors."""
+    _title, links = _html_meta(ASSET_HTML_BODY)
+    assert "https://example.com/photo.jpg" in links
+
+
+def test_html_meta_extracts_video_tag_own_src():
+    """A <video src="..."> attribute on the <video> tag itself is surfaced as a link."""
+    _title, links = _html_meta(ASSET_HTML_BODY)
+    assert "https://example.com/clip.mp4" in links
+
+
+def test_html_meta_extracts_nested_source_src_in_video_and_picture():
+    """<source src="..."> nested inside <video> or <picture> (the common HTML5 pattern) is
+    surfaced as a link, for both the <video><source> and <picture><source> shapes."""
+    _title, links = _html_meta(ASSET_HTML_BODY)
+    assert "https://example.com/clip.webm" in links
+    assert "https://example.com/photo.avif" in links
+
+
+def test_html_meta_still_extracts_anchor_hrefs():
+    """Regression: existing <a href> extraction keeps working alongside the new asset src
+    extraction."""
+    _title, links = _html_meta(ASSET_HTML_BODY)
+    assert "https://example.com/page" in links
+
+
+def test_html_meta_skips_assets_with_missing_or_empty_src():
+    """img/video/source tags with no src attribute, or an empty/whitespace-only src, are
+    skipped gracefully -- no crash, no empty-string/None entries in the returned links."""
+    body = (
+        b"<!doctype html><html><head><title>Broken</title></head><body>"
+        b"<img>"
+        b'<img src="">'
+        b'<img src="   ">'
+        b"<video></video>"
+        b'<video src=""></video>'
+        b"<source>"
+        b'<a href="https://example.com/ok">ok</a>'
+        b"</body></html>"
+    )
+    _title, links = _html_meta(body)
+    assert links == ["https://example.com/ok"]
+
+
+def test_html_meta_dedups_url_shared_across_anchor_and_asset_tags():
+    """A URL that appears both as an <a href> and as e.g. an <img src> is only reported once.
+
+    Judgment call: link_count feeds directly into the manifest's metadata["link_count"], and
+    the crawler's _enqueue_links dedups by normalized URL anyway before enqueuing -- so a
+    duplicate raw href here would only inflate the reported count without changing crawl
+    behavior. _html_meta dedups (preserving first-seen order) so link_count reflects the
+    number of distinct resources discovered on the page.
+    """
+    body = (
+        b"<!doctype html><html><head><title>Dup</title></head><body>"
+        b'<a href="https://example.com/shared.jpg">link</a>'
+        b'<img src="https://example.com/shared.jpg">'
+        b"</body></html>"
+    )
+    _title, links = _html_meta(body)
+    assert links.count("https://example.com/shared.jpg") == 1
+    assert len(links) == 1
 
 
 # --- _video_meta: mvhd-box fallback -------------------------------------------------------

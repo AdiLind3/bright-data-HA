@@ -138,16 +138,37 @@ def _pdf_meta(body: bytes) -> dict:
 
 
 def _html_meta(body: bytes) -> tuple[str, list[str]]:
-    """Return (title, raw hrefs). Title is "" when absent. Raw hrefs are NOT normalized or
-    domain-filtered here -- R4 owns that. Navigation-only anchors are skipped."""
+    """Return (title, raw links). Title is "" when absent. Raw links are NOT normalized or
+    domain-filtered here -- R4 owns that. Navigation-only anchors are skipped.
+
+    Links come from ``<a href>`` anchors plus asset URLs (``<img src>``, ``<video src>``, and
+    ``<source src>`` nested inside ``<video>``/``<picture>``) so image/video resources referenced
+    by the page are discoverable and enqueueable, not just navigation targets. Duplicate URLs
+    (e.g. the same URL as both an anchor href and an asset src) are kept only once, preserving
+    first-seen order, since the crawler dedups by normalized URL anyway -- this just keeps
+    ``link_count`` reflecting distinct resources.
+    """
     soup = BeautifulSoup(body, "html.parser")
     title = soup.title.string.strip() if soup.title and soup.title.string else ""
+
+    seen: set[str] = set()
     links: list[str] = []
+
+    def _add(href: str) -> None:
+        if href and href not in seen:
+            seen.add(href)
+            links.append(href)
+
     for anchor in soup.find_all("a", href=True):
         href = anchor["href"].strip()
         if not href or href.lower().startswith(_NON_RESOURCE_SCHEMES):
             continue
-        links.append(href)
+        _add(href)
+
+    for asset in soup.find_all(("img", "video", "source"), src=True):
+        src = asset["src"].strip()
+        _add(src)
+
     return title, links
 
 

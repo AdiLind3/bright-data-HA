@@ -70,7 +70,7 @@ async def test_cli_run_reuses_one_http_client_across_multiple_fetches(tmp_path, 
     args = argparse.Namespace(
         seed="http://example.test/",
         workers=5,
-        max_depth=10,
+        max_depth=3,
         max_content_bytes=50 * 1024 * 1024,
     )
     out_dir = tmp_path

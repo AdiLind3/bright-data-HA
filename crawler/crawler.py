@@ -43,7 +43,7 @@ async def run(
     store=None,
     state: State | None = None,  # inject/observe; default -> a fresh State()
     workers: int = 5,
-    max_depth: int = 5,
+    max_depth: int = 3,
     max_content_bytes: int = 50 * 1024 * 1024,
     llm_client=None,
     sleep=asyncio.sleep,  # seam; forwarded to fetch_with_retry so tests stay fast
