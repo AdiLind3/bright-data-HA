@@ -1,17 +1,19 @@
 # PROGRESS — Web Crawler
 
-_Last updated: 2026-07-22 · Current phase: R0 + R1 reviewed clean — ready for user to commit_
+_Last updated: 2026-07-22 · Current phase: R2 reviewed clean — ready for user to commit_
 
 ## Current state (one paragraph)
-Planning is done and the R0+R1 plan approved. **R0 and R1 are both implemented, green on Python 3.13,
-and passed independent section-5 Gemini reviews** (uncommitted, awaiting the user's own commits). R0:
-the `crawler/` package, `crawler/mock_api.py` (injectable endpoint stub), `tests/`, `pyproject.toml`
-(httpx pinned; `dev`/`llm` extras), and deliverables. R1: `crawler/urls.py` (`normalize` +
-`same_domain`, stdlib-only, DRY single dedup-key producer) greened by 20 tests in
-`tests/test_urls.py`, built test-first with a test-author subagent then a separate implementer
-subagent per CLAUDE.md section 3. Gemini auth is fixed (API-key via gitignored `.env`; reviews via
-`gemini --skip-trust` from Bash). Both reviews returned no critical/warning issues that required code
-changes (R1's one warning was a documented in-scope simplification).
+**R0, R1, and R2 are all implemented, green on Python 3.13, and passed independent section-5 Gemini
+reviews** (uncommitted, awaiting the user's own commits). R0: the `crawler/` package,
+`crawler/mock_api.py` (injectable endpoint stub), `tests/`, `pyproject.toml`, deliverables. R1:
+`crawler/urls.py` (`normalize` + `same_domain`) greened by 20 tests. **R2 (the graded heart):
+`crawler/fetcher.py` — `fetch_with_retry` state machine (200 return; 404/403 permanent; 429 global
+back-pressure honoring Retry-After; 500 capped exponential backoff + jitter, ~4 attempts; transport
+errors transient) plus the minimal `crawler/state.py` (`pause_until` + `advance_pause`).** Built
+test-first: a test-author subagent wrote 18 tests in `tests/test_fetcher.py` (scripted fake fetch +
+injected clock/rng), then a separate implementer subagent greened them without editing them.
+`pytest-asyncio` installed; full suite is 38 passing. Gemini review returned 3 findings (200-None-body
+crash guard, 429/500-budget decoupling, negative-sleep clamp) — all addressed; re-run green.
 
 ## Done
 - [x] Requirements / findings / best-practices / planning prompt / CLAUDE.md (§7) — uncommitted
@@ -21,15 +23,16 @@ changes (R1's one warning was a documented in-scope simplification).
 - [x] R0+R1 execution plan approved (`~/.claude/plans/ok-we-are-ready-quiet-parrot.md`) — uncommitted
 - [x] R0 scaffolding + `mock_api.py` implemented, smoke-green on 3.13, Gemini review clean — uncommitted (user commits)
 - [x] R1 `urls.py` (`normalize` + `same_domain`) test-first, 20 tests green, Gemini review clean — uncommitted (user commits)
+- [x] R2 `fetcher.py` + `state.py` test-first, 18 tests green, Gemini review clean (3 findings addressed) — uncommitted (user commits)
 
 ## In progress
-- [ ] R0 and R1 waiting on the **user's commits** (they commit themselves; commands provided).
+- [ ] R0, R1, and R2 waiting on the **user's commits** (they commit themselves; commands provided).
 
 ## Next step
-- User commits R0, then R1 (two separate logical commits). Then start **R2** (fetcher / retry
-  state machine) per the roadmap: needs `pytest-asyncio` installed and `mock_api.py` extended
-  with the scripted-failure surface it already exposes.
-- Full `pip install -e .[dev]` still deferred until R2 (which needs httpx + pytest-asyncio).
+- User commits R0, R1, then R2 (separate logical commits). Then start **R2b** (`client.py` live
+  endpoint adapter — the concrete duck-typed `fetch`, base64-decoding the body) per the roadmap.
+- `pytest-asyncio` now installed. Full `pip install -e .[dev]` (httpx etc.) still deferred until a
+  section needs the runtime libs (R2b/R3).
 - Still-unwritten lightweight sub-plans (later): **R6** and the **§9b eval harness**.
 
 ## Open questions / decisions pending
