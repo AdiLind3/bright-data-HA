@@ -96,6 +96,7 @@ async def fetch_with_retry(
     state: State,
     *,
     max_attempts: int = 4,
+    max_backpressure_attempts: int = 5,
     backoff_cap: float = 30.0,
     sleep=asyncio.sleep,
     now=time.monotonic,
@@ -105,10 +106,11 @@ async def fetch_with_retry(
 
     ``sleep`` / ``now`` / ``rng`` are injectable seams (real defaults) so production
     callers pass none and tests pin every branch. ``attempt`` is the per-request budget
-    for 500s and transport errors; a 429 consumes none of it. We sleep before a retry,
-    never after giving up.
+    for 500s and transport errors; a 429 consumes none of it. 429 retries are capped by
+    ``max_backpressure_attempts``. We sleep before a retry, never after giving up.
     """
     attempt = 0
+    backpressure_attempts = 0
     last_status = 0
 
     while True:
@@ -139,8 +141,10 @@ async def fetch_with_retry(
             return FetchResult(url, last_status, False, {}, None, f"permanent:{last_status}")
 
         if decision is Decision.BACKPRESSURE:
-            # 429: advance the shared pause and sleep until it, so concurrent workers
-            # converge on one deadline. Retry-After wins over the fallback backoff.
+            backpressure_attempts += 1
+            if backpressure_attempts >= max_backpressure_attempts:
+                logger.info("fetch %s exhausted after %d backpressure (429) attempts", url, backpressure_attempts)
+                return FetchResult(url, last_status, False, {}, None, f"exhausted:{last_status}")
             wait = _wait_seconds(envelope["headers"], _BACKPRESSURE_ATTEMPT, backoff_cap, rng)
             state.advance_pause(now() + wait)
             logger.info("fetch %s got 429; global pause advanced to %.2f", url, state.pause_until)

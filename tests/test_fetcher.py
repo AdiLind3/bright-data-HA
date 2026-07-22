@@ -298,9 +298,81 @@ async def test_429_does_not_consume_the_500_attempt_budget():
     assert len(fetch.calls) == 1 + max_attempts  # the 429 was free
 
 
+async def test_429_exhausts_after_max_backpressure_attempts():
+    # Capped 429 retries: persistent 429 responses exit after max_backpressure_attempts.
+    clock = FakeClock()
+    max_backpressure = 3
+    fetch = scripted_fetch(*[status_envelope(429) for _ in range(max_backpressure)])
+
+    result = await fetch_with_retry(
+        SEED,
+        fetch,
+        State(),
+        max_backpressure_attempts=max_backpressure,
+        sleep=clock.sleep,
+        now=clock.now,
+        rng=NO_JITTER,
+    )
+
+    assert result.ok is False
+    assert result.status == 429
+    assert result.reason == "exhausted:429"
+    assert len(fetch.calls) == max_backpressure
+    assert len(clock.sleeps) == max_backpressure - 1
+
+
+async def test_429_exhausts_with_default_max_backpressure_attempts():
+    # Persistent 429s with default max_backpressure_attempts=5 exit with exhausted:429 after 5 calls.
+    clock = FakeClock()
+    fetch = scripted_fetch(*[status_envelope(429) for _ in range(5)])
+
+    result = await fetch_with_retry(
+        SEED,
+        fetch,
+        State(),
+        sleep=clock.sleep,
+        now=clock.now,
+        rng=NO_JITTER,
+    )
+
+    assert result.ok is False
+    assert result.status == 429
+    assert result.reason == "exhausted:429"
+    assert len(fetch.calls) == 5
+    assert len(clock.sleeps) == 4
+
+
+async def test_transient_429_multiple_then_200_succeeds():
+    # Transient 429s (2x 429 followed by 200) succeed after sleeping.
+    clock = FakeClock()
+    payload = b"success_after_2_429s"
+    fetch = scripted_fetch(
+        status_envelope(429),
+        status_envelope(429),
+        ok_envelope(payload),
+    )
+
+    result = await fetch_with_retry(
+        SEED,
+        fetch,
+        State(),
+        sleep=clock.sleep,
+        now=clock.now,
+        rng=NO_JITTER,
+    )
+
+    assert result.ok is True
+    assert result.status == 200
+    assert result.reason == "ok"
+    assert result.body == payload
+    assert len(fetch.calls) == 3
+    assert len(clock.sleeps) == 2
+
+
 # ---------------------------------------------------------------------------
 # Cases 7, 8, 9 — Retry-After honoring, fallback, and the cap
 # ---------------------------------------------------------------------------
+
 
 
 async def test_429_honors_retry_after_header_over_computed_backoff():
