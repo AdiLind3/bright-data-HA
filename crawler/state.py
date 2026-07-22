@@ -7,7 +7,9 @@ the worker loop throttles until then.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+
+from crawler.models import OtherDescriptor
 
 
 @dataclass
@@ -16,6 +18,13 @@ class State:
 
     # Monotonic-clock deadline (seconds) to throttle until after a 429; 0.0 means none.
     pause_until: float = 0.0
+
+    # Filename disambiguation registry: every chosen slug is recorded here so a later
+    # asset that sanitizes to the same base gets a numeric suffix instead of overwriting.
+    used_slugs: set[str] = field(default_factory=set)
+
+    # Descriptors of ``other``-bucket assets awaiting the batched LLM classification pass.
+    pending_other: list[OtherDescriptor] = field(default_factory=list)
 
     def advance_pause(self, until: float) -> None:
         """Advance the pause deadline to ``until`` if later; never stack.
