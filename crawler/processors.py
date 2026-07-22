@@ -151,9 +151,38 @@ def _html_meta(body: bytes) -> tuple[str, list[str]]:
     return title, links
 
 
+def _mvhd_duration(body: bytes) -> float | None:
+    """Read a duration directly from an MP4 file's mvhd box, bypassing pymediainfo.
+
+    pymediainfo needs real track/sample data to report a duration; a synthetic stub MP4
+    (ftyp+mvhd boxes only, no track data -- as produced by the test fixtures) parses to no
+    tracks at all, so pymediainfo alone yields None for it. This fallback reads the mvhd
+    box's timescale/duration fields straight from the bytes, mirroring the independent
+    oracle's own fallback (tests/fixtures/oracle_generator.py, extract_video_duration) so
+    the crawler and the oracle agree on synthetic fixtures. Defensive: never raises, returns
+    None on any absent/malformed box.
+    """
+    try:
+        idx = body.find(b"mvhd")
+        if idx == -1:
+            return None
+        payload_start = idx + 4
+        version = body[payload_start]
+        if version != 0:
+            return None
+        timescale = int.from_bytes(body[payload_start + 12 : payload_start + 16], "big")
+        duration = int.from_bytes(body[payload_start + 16 : payload_start + 20], "big")
+        if timescale <= 0:
+            return None
+        return float(duration) / float(timescale)
+    except Exception:
+        return None
+
+
 def _video_meta(saved_path: str, size_bytes: int) -> dict:
-    """Video duration (seconds) via pymediainfo on the already-saved file. pymediainfo is
-    imported lazily so a missing libmediainfo degrades to duration=None instead of crashing."""
+    """Video duration (seconds) via pymediainfo on the already-saved file, falling back to a
+    direct mvhd-box read when pymediainfo finds no track duration. pymediainfo is imported
+    lazily so a missing libmediainfo degrades to duration=None instead of crashing."""
     try:
         from pymediainfo import MediaInfo
 
@@ -163,6 +192,14 @@ def _video_meta(saved_path: str, size_bytes: int) -> dict:
             if track.track_type == "General" and track.duration is not None:
                 duration = float(track.duration) / 1000.0  # ms -> seconds
                 break
+
+        if duration is None:
+            try:
+                body = Path(saved_path).read_bytes()
+            except OSError:
+                body = b""
+            duration = _mvhd_duration(body)
+
         return {"size_bytes": size_bytes, "duration": duration}
     except Exception:
         logger.warning("video metadata extraction failed for %s", saved_path, exc_info=True)
