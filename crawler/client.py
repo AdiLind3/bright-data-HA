@@ -63,6 +63,38 @@ async def fetch_url(url, *, session=None, base: str = _DEFAULT_BASE) -> dict:
     }
 
 
+async def fetch_direct(url, *, session=None) -> dict:
+    """Fetch a real URL directly (no gateway) and return a mock-shaped envelope.
+
+    Unlike ``fetch_url`` (which talks to the JSON gateway), this hits the target host
+    itself with one ``GET``. It returns ``{"statusCode", "headers", "body"}`` where ``body``
+    is **base64-encoded** — the exact shape ``fetch_with_retry`` expects, since that layer
+    base64-*decodes* the body itself. Encoding is unconditional (even for error responses);
+    the fetcher only reads ``body`` on a 200, so carrying it on an error row is harmless.
+
+    Redirects are not followed (YAGNI: the fixture and PRD have no 3xx). Transport failures
+    are translated to stdlib exceptions so the retry layer (which only catches stdlib) sees
+    them: timeouts -> ``TimeoutError`` (caught FIRST, as it subclasses ``TransportError``),
+    other transport errors -> ``ConnectionError``.
+    """
+    async with _client(session) as client:
+        try:
+            response = await client.get(url, follow_redirects=False)
+        except httpx.TimeoutException as exc:
+            # Subclass of TransportError, so this except MUST come first.
+            raise TimeoutError(str(exc)) from exc
+        except httpx.TransportError as exc:
+            raise ConnectionError(str(exc)) from exc
+
+    body = base64.b64encode(response.content).decode("ascii")
+    logger.debug("fetched(direct) %s -> status %s", url, response.status_code)
+    return {
+        "statusCode": response.status_code,
+        "headers": dict(response.headers),
+        "body": body,
+    }
+
+
 def _client(session):
     """Return the async context manager the caller should ``async with``.
 

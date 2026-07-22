@@ -180,7 +180,6 @@ def generate_ground_truth(seed_url: str, output_json_path: Path) -> dict[str, An
                 continue
 
             visited_set.add(current_url)
-            on_domain_urls.append(current_url)
 
             try:
                 response = client.get(current_url)
@@ -192,6 +191,11 @@ def generate_ground_truth(seed_url: str, output_json_path: Path) -> dict[str, An
             if response.status_code != 200:
                 error_routes[current_url] = response.status_code
                 continue
+
+            # on_domain_urls is the SAVED set (200 only): appended after the status check so it
+            # equals the set of records the crawler is expected to persist. Failed routes live in
+            # error_routes; saved + failed == visited still holds.
+            on_domain_urls.append(current_url)
 
             content_type = response.headers.get("content-type", "")
             body = response.content

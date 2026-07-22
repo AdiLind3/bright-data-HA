@@ -44,7 +44,8 @@ def test_oracle_generator_crawl_and_validation(tmp_path: Path):
 
         # 5. Expected counts check
         counts = gt_data["expected_counts"]
-        assert counts["visited"] == len(on_domain_urls)
+        # on_domain_urls is the saved (200-only) set, so it matches the saved count, not visited.
+        assert counts["saved"] == len(on_domain_urls)
         assert counts["saved"] == len(gt_data["records"])
         assert counts["failed"] == 4
         assert counts["saved"] + counts["failed"] == counts["visited"]
