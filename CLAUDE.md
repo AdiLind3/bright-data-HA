@@ -73,6 +73,12 @@ Before requesting permission to commit, the changes **must** pass a code-review 
 
 - Use the available **skill / tooling to delegate the code review to an external model —
   Gemini or Antigravity** — not the same agent that wrote the code. Independent eyes only.
+- **Trigger it early and often, not just at commit time.** After each major change — or as
+  soon as a function / class is finished — delegate the touched files to Gemini for review via
+  the **`gemini-bridge` MCP server**, using the **`consult_gemini_with_files`** tool (pass the
+  changed file paths plus a short intent describing what to check). Reviewing in small
+  increments catches issues while the change is fresh and cheap to fix, rather than in one
+  large pre-commit sweep.
 - The review checks: correctness, readability, SOLID/DRY/YAGNI adherence, error handling,
   and the asyncio-specific traps (no `await` between visited check-and-add; blocking parsers
   offloaded via `asyncio.to_thread`; every `queue.get()` matched by `task_done()`).
