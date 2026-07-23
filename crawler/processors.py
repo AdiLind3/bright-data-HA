@@ -97,8 +97,13 @@ def _split_normalized(url: str) -> list[str]:
 # --- Per-type metadata extractors (one job each; degrade to null; never raise) -----------
 
 
-def _image_meta(body: bytes) -> dict:
-    """Image width/height via Pillow. On any failure, dimensions are None."""
+def _image_meta(body: bytes, ext: str = "") -> dict:
+    """Image width/height via Pillow. On any failure, dimensions are None.
+    """
+    if ext.lower() == ".svg":
+        logger.debug("skipping Pillow decode for SVG (vector format, no raster size)")
+        return {"width": None, "height": None, "size_bytes": len(body)}
+
     from PIL import Image
 
     try:
@@ -240,7 +245,7 @@ async def process(
         logger.info("size guard: skipping parse for %s (%d > %d)", norm, size_bytes, max_content_bytes)
         metadata = _null_metadata(ctype, size_bytes)
     elif ctype == "image":
-        metadata = await asyncio.to_thread(_image_meta, body)
+        metadata = await asyncio.to_thread(_image_meta, body, ext)
     elif ctype == "pdf":
         metadata = await asyncio.to_thread(_pdf_meta, body)
     elif ctype == "video":

@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 # One few-shot structured call per this many `other` assets (plus a final flush). R4 owns
 # the trigger; this constant only bounds the batch size for cost control.
-LLM_BATCH_SIZE = 10
+LLM_BATCH_SIZE = 5
 
 # Worked descriptor->label examples that anchor the model's output format and label set.
 _DEFAULT_FEW_SHOT = [

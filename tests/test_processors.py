@@ -11,12 +11,13 @@ per-test tmp_path so every test is hermetic. Binary bodies come from the committ
 fixtures (1x1 PNG, 1-page PDF).
 """
 
+import logging
 from pathlib import Path
 
 from crawler.fetcher import FetchResult
 from crawler.state import State
 from crawler.urls import normalize
-from crawler.processors import _html_meta, _video_meta, process
+from crawler.processors import _html_meta, _image_meta, _video_meta, process
 from tests.fixtures.generate_binary_assets import generate_intro_mp4
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -112,6 +113,45 @@ async def test_record_normalized_url_matches_normalize(tmp_path):
     url = "https://x.com/page.html"
     record = await process(_result(url, "text/html", HTML_BODY), tmp_path, State())
     assert record.normalized_url == normalize(url)
+
+
+# --- _image_meta: SVG is an image by classification, but Pillow can't decode it -----------
+#
+# .svg routes to type "image" (it is one), but Pillow only decodes raster formats, so
+# Image.open always raises UnidentifiedImageError for SVG bytes. That's not a real failure --
+# it's a permanent, expected condition for every SVG the crawler will ever see -- so it must
+# not log at WARNING with a traceback each time. dims stay None (SVG has no fixed raster size).
+
+
+SVG_BYTES = (
+    b'<?xml version="1.0"?>'
+    b'<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>'
+)
+
+
+def test_image_meta_skips_pillow_for_svg_without_warning(caplog):
+    """SVG bytes degrade to null width/height without Pillow raising, and without a
+    WARNING-level log (unlike a genuinely corrupt/unrecognized image)."""
+    with caplog.at_level(logging.DEBUG, logger="crawler.processors"):
+        result = _image_meta(SVG_BYTES, ext=".svg")
+
+    assert result["width"] is None
+    assert result["height"] is None
+    assert result["size_bytes"] == len(SVG_BYTES)
+    assert not any(rec.levelno >= logging.WARNING for rec in caplog.records)
+
+
+async def test_svg_asset_saves_without_warning_log(tmp_path, caplog):
+    """End-to-end: an .svg asset processed via `process` saves as type=image, status=saved,
+    with no WARNING-level log emitted for the (expected) Pillow-can't-decode-SVG case."""
+    result = _result("https://x.com/pic.svg", "image/svg+xml", SVG_BYTES)
+    with caplog.at_level(logging.DEBUG, logger="crawler.processors"):
+        record = await process(result, tmp_path, State())
+
+    assert record.type == "image"
+    assert record.status == "saved"
+    assert record.metadata["width"] is None
+    assert not any(rec.levelno >= logging.WARNING for rec in caplog.records)
 
 
 # --- _html_meta: image/video asset discovery ----------------------------------------------
