@@ -25,6 +25,7 @@ import os
 from pathlib import Path
 
 import httpx
+from dotenv import find_dotenv, load_dotenv
 
 from crawler.client import fetch_direct
 from crawler.crawler import run
@@ -135,6 +136,12 @@ def main(argv: list[str] | None = None) -> int:
     db_path = Path(args.db_path) if args.db_path else out_dir / "crawler.db"
 
     try:
+        # Load a .env file (if any) into os.environ before reading GEMINI_API_KEY /
+        # GOOGLE_API_KEY -- never overrides variables already set in the real environment.
+        # ``usecwd=True`` searches upward from the current working directory (where a user
+        # would run ``python -m crawler.cli`` from) rather than from this module's own
+        # install location, which may sit outside the user's project entirely.
+        load_dotenv(find_dotenv(usecwd=True))
         llm_client = _build_llm_client(args.llm_fallback)
         store = Store(db_path)
         try:

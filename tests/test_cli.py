@@ -157,3 +157,63 @@ def test_main_returns_zero_even_when_genai_client_construction_raises(tmp_path, 
         "main() must return 0 (success) even though genai.Client() raised during LLM-client "
         "construction -- the fallback should degrade to None and the crawl should proceed"
     )
+
+
+def test_main_loads_gemini_api_key_from_dotenv_file(tmp_path, monkeypatch, caplog):
+    """Regression test: a ``.env`` file in the CWD must populate GEMINI_API_KEY before
+    ``_build_llm_client`` reads ``os.environ`` (bug: nothing in the codebase ever calls
+    ``load_dotenv()``, so a real ``.env`` with a real key is silently ignored and the crawl
+    always logs "no GEMINI_API_KEY/GOOGLE_API_KEY found" and disables the fallback).
+
+    Neither key is set directly in the process environment -- only written to a ``.env``
+    file in a temp CWD that ``main()`` is invoked from. The fix under test is expected to
+    call ``load_dotenv()`` (or equivalent) early in ``main()``, before
+    ``_build_llm_client(args.llm_fallback)`` runs, so python-dotenv's own upward search
+    finds this ``.env`` and loads it into ``os.environ``.
+
+    ``google.genai.Client`` is patched to a fake constructor (mirroring the existing
+    broken-client tests' seam) that records the ``api_key`` it was called with instead of
+    making a real network call, so we can assert the client was built with the key that
+    came from the ``.env`` file specifically -- not a coincidentally-preset env var.
+    """
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".env").write_text("GEMINI_API_KEY=test-key-from-dotenv\n", encoding="utf-8")
+
+    seen_api_keys = []
+
+    class FakeClient:
+        def __init__(self, api_key=None, **kwargs):
+            seen_api_keys.append(api_key)
+
+    monkeypatch.setattr(genai, "Client", FakeClient)
+
+    async def fake_crawler_run(seed, fetch, *, out_dir, store=None, **kwargs):
+        return []
+
+    monkeypatch.setattr(cli_mod, "run", fake_crawler_run)
+
+    out_dir = tmp_path / "out"
+    with caplog.at_level("WARNING"):
+        exit_code = cli_mod.main(
+            [
+                "--seed",
+                "http://example.test/",
+                "--out-dir",
+                str(out_dir),
+                "--llm-fallback",
+            ]
+        )
+
+    assert exit_code == 0
+    assert seen_api_keys == ["test-key-from-dotenv"], (
+        "expected google.genai.Client to be constructed with the GEMINI_API_KEY loaded from "
+        f".env, but genai.Client was called with api_key values {seen_api_keys!r} -- the .env "
+        "file was never loaded into os.environ before _build_llm_client ran"
+    )
+    assert "no GEMINI_API_KEY/GOOGLE_API_KEY found" not in caplog.text, (
+        "the .env key should have satisfied _build_llm_client; it must not fall back to the "
+        "missing-key warning"
+    )

@@ -15,6 +15,7 @@ dependencies = [
     "pypdf",
     "pymediainfo",
     "filetype",
+    "python-dotenv",
 ]
 
 # The core crawl is fully functional without these. `dev` holds the test tooling;
