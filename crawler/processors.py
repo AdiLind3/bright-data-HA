@@ -1,15 +1,10 @@
 # -*- coding: utf-8 -*-
 """Route -> save -> extract -> ManifestRecord (PRD section 6).
 
-``process`` is the single entry point for a successful ``FetchResult``: it classifies the
-bytes, saves them under ``out_dir/<folder>/`` with a readable slug, extracts the one
-required metadata field set for that type, and returns a ``ManifestRecord``. Every blocking
-call (Pillow, pypdf, pymediainfo, file IO) is offloaded via ``asyncio.to_thread`` so the
-event loop never blocks. Extraction degrades to null fields (never raises); a save failure
-yields ``status="failed"`` and the worker continues.
-
-The per-type extractors and the folder map live here as the single source of truth;
-``llm_fallback.relabel_and_reextract`` imports them (locally, to avoid an import cycle).
+``process`` classifies a successful ``FetchResult``, saves it under ``out_dir/<folder>/``,
+extracts type-specific metadata, and returns a ``ManifestRecord``. Blocking calls (Pillow,
+pypdf, pymediainfo, file IO) run via ``asyncio.to_thread``. Extraction degrades to null
+fields rather than raising; a save failure yields ``status="failed"``.
 """
 
 from __future__ import annotations
@@ -56,13 +51,9 @@ _MAX_FILENAME_LEN = 150
 
 
 def build_filename(url: str, ext: str, used_slugs: set[str]) -> str:
-    """Return a readable, collision-safe filename slug for ``url`` + ``ext``.
-
-    The slug is a sanitized rendering of the normalized URL (host + path + query) so two
-    resources that share a last path segment still get distinct names. Unsafe characters
-    become ``_``; the name is length-capped; a numeric suffix (``-2``, ``-3``) is added only
-    on a real clash tracked in ``used_slugs``. UTF-8-safe (Hebrew becomes ``_``); never raises.
-    ``used_slugs`` is mutated with the chosen name.
+    """Return a readable, collision-safe filename slug for ``url`` + ``ext``. Unsafe
+    characters become ``_``; a numeric suffix (``-2``, ``-3``) is added on a real clash.
+    Mutates ``used_slugs`` with the chosen name.
     """
     parts = _split_normalized(url)
     raw = "_".join(parts)
@@ -91,10 +82,8 @@ def build_filename(url: str, ext: str, used_slugs: set[str]) -> str:
 
 
 def _split_normalized(url: str) -> list[str]:
-    """Host + path segments + query as a list of raw (unsanitized) slug parts.
-
-    An empty or root path contributes an ``index`` marker so the slug is never host-only.
-    """
+    """Host + path segments + query as a list of raw (unsanitized) slug parts. An empty
+    or root path contributes an ``index`` marker."""
     parsed = urlsplit(normalize(url))
     segments = [seg for seg in parsed.path.split("/") if seg]
     if not segments:
@@ -138,15 +127,10 @@ def _pdf_meta(body: bytes) -> dict:
 
 
 def _html_meta(body: bytes) -> tuple[str, list[str]]:
-    """Return (title, raw links). Title is "" when absent. Raw links are NOT normalized or
-    domain-filtered here -- R4 owns that. Navigation-only anchors are skipped.
-
-    Links come from ``<a href>`` anchors plus asset URLs (``<img src>``, ``<video src>``, and
-    ``<source src>`` nested inside ``<video>``/``<picture>``) so image/video resources referenced
-    by the page are discoverable and enqueueable, not just navigation targets. Duplicate URLs
-    (e.g. the same URL as both an anchor href and an asset src) are kept only once, preserving
-    first-seen order, since the crawler dedups by normalized URL anyway -- this just keeps
-    ``link_count`` reflecting distinct resources.
+    """Return (title, raw links). Title is "" when absent; links are not normalized or
+    domain-filtered here (R4 owns that). Includes ``<a href>`` anchors plus asset URLs
+    (``<img>``/``<video>``/``<source>`` ``src``) so referenced media is enqueueable too;
+    duplicates are collapsed, navigation-only anchors skipped.
     """
     soup = BeautifulSoup(body, "html.parser")
     title = soup.title.string.strip() if soup.title and soup.title.string else ""
@@ -172,38 +156,9 @@ def _html_meta(body: bytes) -> tuple[str, list[str]]:
     return title, links
 
 
-def _mvhd_duration(body: bytes) -> float | None:
-    """Read a duration directly from an MP4 file's mvhd box, bypassing pymediainfo.
-
-    pymediainfo needs real track/sample data to report a duration; a synthetic stub MP4
-    (ftyp+mvhd boxes only, no track data -- as produced by the test fixtures) parses to no
-    tracks at all, so pymediainfo alone yields None for it. This fallback reads the mvhd
-    box's timescale/duration fields straight from the bytes, mirroring the independent
-    oracle's own fallback (tests/fixtures/oracle_generator.py, extract_video_duration) so
-    the crawler and the oracle agree on synthetic fixtures. Defensive: never raises, returns
-    None on any absent/malformed box.
-    """
-    try:
-        idx = body.find(b"mvhd")
-        if idx == -1:
-            return None
-        payload_start = idx + 4
-        version = body[payload_start]
-        if version != 0:
-            return None
-        timescale = int.from_bytes(body[payload_start + 12 : payload_start + 16], "big")
-        duration = int.from_bytes(body[payload_start + 16 : payload_start + 20], "big")
-        if timescale <= 0:
-            return None
-        return float(duration) / float(timescale)
-    except Exception:
-        return None
-
-
 def _video_meta(saved_path: str, size_bytes: int) -> dict:
-    """Video duration (seconds) via pymediainfo on the already-saved file, falling back to a
-    direct mvhd-box read when pymediainfo finds no track duration. pymediainfo is imported
-    lazily so a missing libmediainfo degrades to duration=None instead of crashing."""
+    """Video duration (seconds) via pymediainfo on the already-saved file. Imported lazily
+    so a missing libmediainfo degrades to duration=None instead of crashing."""
     try:
         from pymediainfo import MediaInfo
 
@@ -214,13 +169,6 @@ def _video_meta(saved_path: str, size_bytes: int) -> dict:
                 duration = float(track.duration) / 1000.0  # ms -> seconds
                 break
 
-        if duration is None:
-            try:
-                body = Path(saved_path).read_bytes()
-            except OSError:
-                body = b""
-            duration = _mvhd_duration(body)
-
         return {"size_bytes": size_bytes, "duration": duration}
     except Exception:
         logger.warning("video metadata extraction failed for %s", saved_path, exc_info=True)
@@ -228,8 +176,8 @@ def _video_meta(saved_path: str, size_bytes: int) -> dict:
 
 
 def _null_metadata(ctype: str, size_bytes: int) -> dict:
-    """The null field-set for a type (used when the size guard skips parsing). Mirrors each
-    extractor's failure shape so the manifest schema is identical whether or not we parsed."""
+    """The null field-set for a type, used when the size guard skips parsing. Mirrors each
+    extractor's failure shape."""
     if ctype == "image":
         return {"width": None, "height": None, "size_bytes": size_bytes}
     if ctype == "pdf":
@@ -252,11 +200,8 @@ async def process(
     max_content_bytes: int = 50 * 1024 * 1024,
 ) -> ManifestRecord:
     """Route, save, and extract metadata for a successful fetch, returning a ManifestRecord.
-
-    Called only for successful results (body present). The file is always saved; a save
-    OSError yields ``status="failed"`` and the worker continues. Over ``max_content_bytes``
-    parsing is skipped (null metadata, still saved). All blocking work is offloaded via
-    ``asyncio.to_thread``.
+    A save OSError yields ``status="failed"``; over ``max_content_bytes``, the file is
+    still saved but parsing is skipped (null metadata).
     """
     url = result.url
     norm = normalize(url)

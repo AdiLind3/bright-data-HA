@@ -205,37 +205,30 @@ def test_html_meta_dedups_url_shared_across_anchor_and_asset_tags():
     assert len(links) == 1
 
 
-# --- _video_meta: mvhd-box fallback -------------------------------------------------------
+# --- _video_meta: degrades to duration=None when pymediainfo can't read the file ----------
 #
 # The synthetic intro.mp4 fixture (tests/fixtures/generate_binary_assets.py) has only an
 # ftyp box and an mvhd box -- no real track/sample data -- so pymediainfo.MediaInfo.parse
-# reads no track duration for it. The independent oracle (tests/fixtures/oracle_generator.py,
-# extract_video_duration) has a fallback that parses the mvhd box's timescale/duration fields
-# directly from the raw bytes when pymediainfo yields nothing. tests/test_eval.py Axis 4
-# asserts the crawler's duration matches the oracle's within 1.0s, so `_video_meta` needs the
-# same fallback or it reports duration=None where the oracle reports 5.0.
+# reads no track duration for it. `_video_meta` relies on pymediainfo alone (no hand-rolled
+# MP4 box parsing), so it honestly reports duration=None for such stubs; tests/test_eval.py
+# Axis 4 only checks duration accuracy when the crawler DID recover one.
 
 
-def test_video_meta_falls_back_to_mvhd_box_when_pymediainfo_finds_no_track(tmp_path):
+def test_video_meta_degrades_to_null_duration_when_pymediainfo_finds_no_track(tmp_path):
     """intro.mp4-shaped stub (ftyp + mvhd, no track data): pymediainfo alone yields no
-    duration, so _video_meta must fall back to parsing the mvhd box directly, matching the
-    oracle's ~5.0s (timescale=1000, duration=5000)."""
+    duration, and _video_meta does not hand-parse the mvhd box, so duration is None."""
     mp4_path = generate_intro_mp4(tmp_path / "intro.mp4")
     size_bytes = mp4_path.stat().st_size
 
     result = _video_meta(str(mp4_path), size_bytes)
 
-    assert result["duration"] is not None, (
-        "expected the mvhd-box fallback to recover a duration from the header-only stub; "
-        "got None, meaning pymediainfo failed and no fallback fired"
-    )
-    assert abs(result["duration"] - 5.0) < 0.01
+    assert result["duration"] is None
     assert result["size_bytes"] == size_bytes
 
 
 def test_video_meta_degrades_to_null_duration_on_unparseable_file(tmp_path):
-    """A file with no mvhd box at all (and nothing pymediainfo can read) still degrades to
-    duration=None gracefully -- never raises."""
+    """A file pymediainfo can't parse at all still degrades to duration=None gracefully --
+    never raises."""
     garbage_path = tmp_path / "not_a_video.mp4"
     garbage_path.write_bytes(b"this is not an mp4 file at all")
     size_bytes = garbage_path.stat().st_size
