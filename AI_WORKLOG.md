@@ -41,11 +41,74 @@ and code reviewer. Transcripts live under `ai-transcripts/`.
   with rationale (minimal-tests directive; readability of the named helper). Saved under
   `.gemini/reviews/` (gitignored).
 
-## 2026-07-22 - R4 (crawler orchestration, SQLite store, CLI) - gap: R2, R2b, R3 entries pending
+## 2026-07-22 - R2 (retry/back-pressure state machine, test-first)
 
-_Note: this entry covers today's R4 session only. R2/R2b/R3 have review artifacts under
-`.gemini/reviews/` (`review-2026-07-22-R2.md`, `-R2b.md`) but no worklog write-up yet -
-flagged for a later backfill pass._
+- Test-first per CLAUDE.md section 2: `crawler/state.py` (the pause/attempt state carried
+  across a crawl) and `crawler/fetcher.py`'s `fetch_with_retry` (the status-code decision
+  table - permanent-fail on 404/403, retry-with-backoff on 500, global-pause-and-retry on
+  429, honoring `Retry-After` when present) were built against tests capturing each status
+  code's behavior, including a capped `max_backpressure_attempts` so a stuck 429 loop can't
+  retry forever.
+- R2 section-5 review (Gemini gemini-2.5-pro) over `crawler/fetcher.py` + `crawler/state.py`:
+  2 Warnings, 1 Nit, `state.py` clean. Warnings: (1) a 200 response with a `None`/absent
+  `body` would raise an uncaught `TypeError` inside `base64.b64decode` and crash the worker -
+  guarded so a null/empty body decodes to empty bytes instead (upholds the "one bad page
+  never crashes the run" resilience requirement); (2) the 429 fallback backoff was
+  incorrectly computed from the *local* 500-retry attempt counter, coupling an unrelated
+  per-URL retry budget to the *global* back-pressure signal - decoupled via a fixed
+  back-pressure attempt constant, with `Retry-After` still taking precedence when the API
+  supplies it. Nit: `_wait_seconds` didn't guard against a negative `Retry-After` value -
+  clamped to `[0, cap]` before jitter. All three fixed; 18 fetcher tests + full suite (38)
+  green. Saved under `.gemini/reviews/review-2026-07-22-R2.md`.
+- An e2e black-box harness + fixture site were added alongside R2 (`eef0ba6`) so later phases
+  (R3 onward) have a standing regression check against real crawl behavior, not just unit
+  tests.
+
+## 2026-07-22 - R2b (`client.py` live-endpoint adapter, test-first)
+
+- Test-first: `crawler/client.py`'s `fetch_url` - the gateway-mode adapter that calls the
+  black-box `GET /fetch?url=` endpoint over `httpx` and decodes its base64-encoded `body`
+  into bytes, matching the wire-format assumption documented in the README - plus 11 tests
+  covering the happy path, non-200s, and malformed responses.
+- R2b section-5 review (Gemini gemini-2.5-pro) over `crawler/client.py` +
+  `tests/test_client.py`: one Nit only - the `_client` helper's docstring implied the
+  `async with` context manager lived inside the helper itself, when it's actually opened by
+  the caller (`fetch_url`); the helper only *returns* the right context manager (the injected
+  session wrapped in `nullcontext`, or a fresh short-lived `httpx.AsyncClient`). Reviewed and
+  accepted as accurate; the docstring wording fix was folded into a later pass rather than
+  a standalone commit. No other findings - code and tests both called "exceptionally clean"
+  and "robustly tested." Saved under `.gemini/reviews/review-2026-07-22-R2b.md`.
+- Note (surfaced again during R4, see below): `fetch_url` returns already-decoded bytes,
+  which turned out to be incompatible with how `fetch_with_retry` expects to receive and
+  decode a response body itself. This mismatch went unnoticed at R2b review time since
+  `fetch_url` wasn't yet wired into an end-to-end call path - it only became visible once R4
+  needed a real adapter and had to add a second one (`fetch_direct`) instead of reusing this
+  one. Flagged as a known, non-blocking gap (the R6 kickoff's loose end "Gemini pass-1 Nit"
+  is the same underlying function).
+
+## 2026-07-22 - R3 (content classification, processors, LLM fallback, test-first)
+
+_No `.gemini/reviews/` artifact exists for R3 - unlike every other phase, this session's
+review either wasn't run or wasn't saved. Rather than fabricate one, this entry documents
+what was built and sourced from the commits themselves (`9670f81`, `aedc83a`); treat the
+absence of an R3 review as a known process gap, not an oversight to paper over._
+
+- **R3a** (`9670f81`) - the pure classification layer: `crawler/content.py` (`classify`,
+  deciding html/image/video/pdf/other from response headers, URL extension, and - added
+  later, see R4's prereq-fix note - a body-sniff override for lying `Content-Type` headers)
+  and `crawler/models.py` (the shared `ManifestRecord`/`OtherDescriptor` dataclasses every
+  later phase builds records against), test-first (`tests/test_content.py`).
+- **R3b** (`aedc83a`) - turning a successful fetch into a saved, metadata-tagged record:
+  `crawler/processors.py` (`process` and `build_filename` - the per-type metadata extraction
+  required by the assignment: HTML title + link count, image dimensions + size, video
+  duration + size, PDF page count + title) and `crawler/llm_fallback.py` (the optional
+  batched `google-genai` classifier that rescues ambiguous `other`-bucket content), test-first
+  (`tests/test_processors.py`, `tests/test_filenames.py`, `tests/test_llm_fallback.py`, plus
+  binary fixtures: a one-page PDF, a 1x1 PNG, a small HTML page).
+- Full detail on both isn't independently re-verifiable beyond the commits and their tests at
+  this point - no review transcript survives to summarize findings from, if any were raised.
+
+## 2026-07-22 - R4 (crawler orchestration, SQLite store, CLI)
 
 - Plan built via three parallel Explore subagents (core module interfaces, PRD/plan docs,
   test-harness contract) before any code was written; two decisions surfaced as genuinely
@@ -90,5 +153,84 @@ flagged for a later backfill pass._
   fallback to `None` as the function's own docstring promised (A15). Fixed test-first,
   mirroring the existing `ImportError` guard immediately above it.
 - Full suite: 127 passed, 0 failed, including all 5 `tests/test_eval.py` e2e tests (previously
-  4 red on `No module named crawler.cli`). Uncommitted at end of session, pending permission;
-  proposed 5-way commit split recorded in `PROGRESS.md`.
+  4 red on `No module named crawler.cli`). Committed as the 5-way split proposed in
+  `PROGRESS.md` (`25d379e`, `d53c365`, `8df6a51`, `b791741`, `f287480`).
+
+## 2026-07-23 - `_html_meta` asset-URL discovery fix (`f954f9d`)
+
+- Bug found via live testing, not the harness: running the crawler against real sites
+  (ynet.co.il, telechofesh.co.il) showed zero images or videos ever saved despite the pages
+  genuinely containing `<img src>`/`<video src>` tags. Root cause: `processors._html_meta`
+  only ever extracted `<a href>` anchor links, so asset URLs referenced via `<img src>`,
+  `<video src>`, or `<source src>` (nested inside `<video>`/`<picture>`) were never surfaced
+  as discoverable links, meaning the crawler could not enqueue them at all.
+- Fixed test-first: `_html_meta` now also walks `img`/`video`/`source` tags for a `src`
+  attribute, de-duplicating against the existing anchor hrefs so `link_count` still reflects
+  distinct resources. Five new tests cover img/video/nested-source extraction, the anchor
+  regression case, and graceful handling of assets with no/empty `src`.
+- Same commit also reverted `--max-depth`'s default from 10 back to **3** and updated
+  `tests/test_cli.py` to match, without a corresponding worklog note at the time - flagged
+  here rather than left silent. The current default (verified against `crawler/cli.py`) is 3.
+- **Process gap, self-flagged**: this commit skipped the normal CLAUDE.md section 5 gate - no
+  Gemini review was run before it landed, unlike every other phase. It is already committed,
+  its own tests pass, and the fix is narrowly scoped and low-risk, so R6 backfills this
+  worklog entry to keep the history honest rather than re-litigating the commit or running a
+  review after the fact.
+
+## 2026-07-23 - R6 (deliverables finalization)
+
+- Kickoff plan built via two parallel Explore subagents (repo/worklog/README state; the
+  `--llm-fallback` `.env` bug) before writing anything; six loose ends from the kickoff prompt
+  were genuinely the user's call and asked via `AskUserQuestion` rather than assumed: whether to
+  backfill the R2/R2b/R3 worklog gap (yes), how to handle `ai-transcripts/` given Claude Code has
+  no built-in export (convert local session JSONL to markdown + the user adds the earlier
+  Claude-web transcript manually), whether to fix the deferred `fetch_url` asyncio.to_thread nit
+  now that it's confirmed unused in the live CLI path (left deferred, documented), whether
+  `--llm-fallback` needs an end-to-end smoke test (skipped per YAGNI - unit coverage already
+  exercises the risky edges), how to fix the `.env` bug (in code, not just documented), and how to
+  handle `f954f9d`'s process gap (worklog entry now, no retroactive review).
+- **`.env` bug root-caused and fixed**: the user hit `--llm-fallback` warning "no
+  GEMINI_API_KEY/GOOGLE_API_KEY found" despite a populated `.env` file. Root cause: nothing in the
+  codebase ever loaded `.env` into `os.environ` - no `python-dotenv` dependency, no
+  `load_dotenv()` call anywhere (confirmed via a repo-wide grep). Fixed test-first (a separate
+  test-author subagent wrote a red test asserting `.env`-sourced keys reach `_build_llm_client`;
+  a separate implementer subagent added `python-dotenv` to `pyproject.toml` and a
+  `load_dotenv(find_dotenv(usecwd=True))` call in `cli.py`'s `main()`, choosing `usecwd=True`
+  after discovering plain `load_dotenv()` walks up from the *module's* location and picked up an
+  unrelated real `.env` during a test using a different working directory). Gemini review (direct
+  CLI invocation, `GEMINI_CLI_TRUST_WORKSPACE=true` - the gemini-bridge MCP tool still can't
+  resolve the CLI on this machine): no findings across correctness, secret-leakage,
+  dependency-placement, and blocking-IO checks. Saved under
+  `.gemini/reviews/review-2026-07-23-R6-dotenv-fix.md`.
+- **AI_WORKLOG backfilled**: added the R2, R2b, and R3 entries that were missing (see above),
+  sourced from `.gemini/reviews/review-2026-07-22-R2.md`/`-R2b.md` and git log for R2/R2b; R3 has
+  no surviving review artifact, noted explicitly rather than invented. Added the `f954f9d` entry
+  (see above) for the same reason.
+- **`ai-transcripts/` populated**: wrote `tools/export_transcripts.py`, a one-off (not part of the
+  `crawler` package, not graded logic) converter from Claude Code's local session JSONL logs to
+  readable markdown, one file per session, 18 sessions total. **Found and redacted a real leaked
+  secret** during the pre-commit review pass this same CLAUDE.md instructs ("if you see anything
+  suspicious that might reveal secrets, double-check before pushing"): one session transcript
+  contained a live-looking Gemini API key the user had pasted directly into a PowerShell command
+  eight times over as it kept re-echoing in error output. The same session had already caught the
+  leak in real time and told the user to regenerate the key immediately after, so it was likely
+  already stale by the time of export - but the raw string still had no business sitting in a
+  committed file regardless. Redacted the 8 occurrences and hardened the export script itself
+  with a defensive regex-based redaction pass (Google/OpenAI-style key shapes) so re-running it
+  can't reintroduce a similar leak. Re-scanned all 18 output files afterward - clean. A
+  `ai-transcripts/README.md` placeholder explains the missing piece: the project's earliest
+  planning happened in a Claude.ai (web) conversation, which has no session-export API, so the
+  user will add that transcript manually.
+- **README finalized**: filled all three `_TODO_` sections (Approach - the four-layer
+  architecture; Running - the real `argparse` flag table sourced from `cli.py`, not guessed;
+  Testing - verified `pip install -e .[dev]` + `python -m pytest` actually passes, 134/134) and
+  updated "what I'd add with more time" to include the two consciously-deferred items from this
+  session (the `fetch_url` nit, the missing `--llm-fallback` e2e test) and to drop nothing that
+  turned out to already exist.
+- **New deliverable**: `docs/PROJECT_OVERVIEW.html`, a self-contained architecture walkthrough
+  plus an interview Q&A section, requested directly by the user (not in the original assignment
+  scope) to prepare for their code-review interview on this project. Pure documentation, no
+  Gemini-review gate per CLAUDE.md's scope (the gate is for graded logic).
+- `PROGRESS.md` reconciled: its header had been stale since the R4 session (claiming R4 was still
+  uncommitted; `git log` showed it landed, plus one further commit - `f954f9d` - that neither
+  `PROGRESS.md` nor `AI_WORKLOG.md` had mentioned at all until this session).
