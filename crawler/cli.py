@@ -45,7 +45,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--seed", required=True, help="Seed URL to start the crawl from.")
     parser.add_argument("--out-dir", default="./output", help="Output directory (default: ./output).")
-    parser.add_argument("--max-depth", type=int, default=5, help="Maximum crawl depth (seed = 0).")
+    parser.add_argument("--max-depth", type=int, default=3, help="Maximum crawl depth (seed = 0).")
     parser.add_argument("--workers", type=int, default=5, help="Number of concurrent workers.")
     parser.add_argument(
         "--llm-fallback",
