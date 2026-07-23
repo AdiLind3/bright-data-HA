@@ -452,6 +452,34 @@ async def test_store_mark_failed_called_when_process_reports_failed_status(tmp_p
     )
 
 
+async def test_process_exception_yields_failed_record_not_a_silent_drop(tmp_path, monkeypatch):
+    """A bug inside process() itself (anything other than its own OSError-on-save path,
+    e.g. a classify()/metadata-extractor crash) must still surface as a status="failed"
+    ManifestRecord, exactly like a fetch failure does. Before this fix, the worker's outer
+    `except Exception` logged and moved on without appending anything, so the URL vanished
+    from the manifest entirely -- breaking the "every fetched URL yields a row" invariant.
+    """
+
+    async def raising_process(result, out_dir, state, *, max_content_bytes):
+        raise ValueError("boom: simulated processing bug")
+
+    monkeypatch.setattr("crawler.crawler.process", raising_process)
+
+    seed = f"{HOST}/index.html"
+    endpoint = MockEndpoint()
+    endpoint.add(seed, "text/html", html_page())
+
+    fake_store = FakeStore()
+    records, _ = await crawl(endpoint, seed, tmp_path, store=fake_store)
+
+    failed = records_for(records, seed)
+    assert len(failed) == 1, "the URL must still yield exactly one record, not silently vanish"
+    assert failed[0].status == "failed"
+    assert failed[0].metadata.get("reason") == "boom: simulated processing bug"
+    assert fake_store.failed == failed
+    assert fake_store.saved == []
+
+
 async def test_worker_rechecks_pause_until_after_being_extended_mid_sleep(tmp_path, monkeypatch):
     """Regression for the Gemini-review finding: the worker's 429 back-pressure wait must
     re-check ``state.pause_until`` in a loop, because a second 429 (seen by another worker)

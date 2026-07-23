@@ -1,21 +1,12 @@
 # -*- coding: utf-8 -*-
 """The async crawl orchestrator (PRD sections 5/7/8).
 
-``run`` is the public entry point: it drives a bounded pool of worker coroutines over an
-``asyncio.Queue`` of ``(normalized_url, depth)`` pairs, starting from the seed. Each worker
-fetches through the injected ``fetch`` (via the one retry policy in ``fetch_with_retry``),
-saves successful results through ``process``, and enqueues same-domain HTML links -- deduped
-by the single ``normalize`` key against ``state.visited``.
+``run`` drives a bounded pool of worker coroutines over an ``asyncio.Queue`` of
+``(normalized_url, depth)`` pairs. Each worker fetches via ``fetch_with_retry``, saves
+through ``process``, and enqueues same-domain HTML links deduped against ``state.visited``.
 
-Design rules honored here (CLAUDE.md sections 1/6):
-- One dedup key (``normalize``) and one retry policy (``fetch_with_retry``); neither is
-  reimplemented.
-- The visited check-and-add is fully synchronous -- no ``await`` between the membership test
-  and the ``add`` -- so concurrent workers never enqueue the same target twice.
-- No blocking IO in a coroutine: the only sleeps are ``asyncio.sleep`` (injectable seam);
-  ``process`` and the store already offload their own blocking work.
-- Every ``queue.get()`` is matched by a ``task_done()`` in a ``finally``; the run terminates
-  via ``queue.join()`` then cancels the (now idle) workers.
+The visited check-and-add stays synchronous (no ``await`` in between) so concurrent
+workers never enqueue the same target twice.
 """
 
 from __future__ import annotations
@@ -49,11 +40,7 @@ async def run(
     sleep=asyncio.sleep,  # seam; forwarded to fetch_with_retry so tests stay fast
 ) -> list[ManifestRecord]:
     """Crawl ``seed`` and its same-domain descendants, returning the collected records.
-
-    Spawns ``workers`` coroutines over a shared queue, bounded by ``max_depth``. Successful
-    fetches are saved via ``process`` and their HTML links enqueued; failed fetches are
-    recorded as ``status="failed"`` and never saved. Terminates when the queue drains.
-    """
+    Terminates when the shared queue drains."""
     state = state if state is not None else State()
     records: list[ManifestRecord] = []
     records_by_url: dict[str, ManifestRecord] = {}
@@ -112,23 +99,15 @@ async def _worker(
     max_content_bytes: int,
     sleep,
 ) -> None:
-    """Consume ``(url, depth)`` pairs until cancelled. One bad URL never kills the run.
-
-    ``queue.get()`` blocks once the queue drains; that is fine because ``run`` cancels the
-    workers after ``queue.join()``. The ``CancelledError`` raised by that cancel is a
-    ``BaseException`` in 3.13, so it propagates past the broad ``except Exception`` guard.
-    """
+    """Consume ``(url, depth)`` pairs until cancelled. One bad URL never kills the run."""
     while True:
         url, depth = await queue.get()
         try:
-            # Write-through mirror: record the dequeued URL as 'pending' (AFTER the synchronous
-            # visited-add that enqueued it -- never before). `url` is already the normalized key.
             if store is not None:
                 await store.upsert_pending(url, url, depth)
 
-            # Honor global 429 back-pressure BEFORE fetching: a 429 seen by any worker
-            # pauses all of them until the shared deadline passes. Re-check in a loop --
-            # another worker's 429 can extend the deadline again while this one sleeps.
+            # 429 back-pressure: pause until the shared deadline; re-check since another
+            # worker's 429 can push it further out while this one sleeps.
             while True:
                 now = time.monotonic()
                 if state.pause_until <= now:
@@ -138,7 +117,12 @@ async def _worker(
             result = await fetch_with_retry(url, fetch, state, sleep=sleep)
 
             if result.ok:
-                record = await process(result, out_dir, state, max_content_bytes=max_content_bytes)
+                try:
+                    record = await process(result, out_dir, state, max_content_bytes=max_content_bytes)
+                except Exception as exc:
+                    # Every fetched URL must yield a record, even on a process()-stage bug.
+                    logger.exception("process() raised for %s", url)
+                    record = _failed_record(url, str(exc))
                 records.append(record)
                 records_by_url[record.normalized_url] = record
                 if store is not None:
@@ -150,25 +134,21 @@ async def _worker(
                     _enqueue_links(record, depth, seed, queue, state, max_depth=max_depth)
                 logger.debug("crawled %s -> %s", record.normalized_url, record.type)
             else:
-                failed = _failed_record(url, result)
+                failed = _failed_record(url, result.reason, result.status)
                 records.append(failed)
                 if store is not None:
                     await store.mark_failed(failed)
                 logger.info("fetch failed for %s: %s", failed.normalized_url, result.reason)
         except Exception:
-            # Resilience (A10): a single failing URL is logged and skipped; the run goes on.
             logger.exception("worker error on %s", url)
         finally:
             queue.task_done()
 
 
 def _enqueue_links(record, depth, seed, queue, state, *, max_depth) -> None:
-    """Enqueue this HTML record's same-domain, not-yet-seen links. FULLY SYNCHRONOUS.
-
-    There is deliberately no ``await`` anywhere between the ``in state.visited`` check and the
-    ``state.visited.add`` -- that atomicity is what makes dedup correct under concurrency.
-    Links are resolved against the page URL through the single ``normalize`` dedup key.
-    """
+    """Enqueue this HTML record's same-domain, not-yet-seen links. Fully synchronous --
+    no ``await`` between the visited check and the add -- so dedup stays correct under
+    concurrency."""
     for href in (record.links or []):
         nurl = normalize(href, base=record.url)  # the ONE dedup key
         if not same_domain(nurl, seed):
@@ -181,11 +161,9 @@ def _enqueue_links(record, depth, seed, queue, state, *, max_depth) -> None:
         queue.put_nowait((nurl, depth + 1))
 
 
-def _failed_record(url: str, result) -> ManifestRecord:
-    """A ManifestRecord marking a fetch that never succeeded. Not saved; ``process`` not run.
-
-    Carries the fetcher's reason and HTTP status in metadata so a failed row is diagnosable.
-    """
+def _failed_record(url: str, reason: str, http_status: int | None = None) -> ManifestRecord:
+    """A ManifestRecord marking a URL that never got saved, with the reason/status in
+    metadata for diagnosis."""
     return ManifestRecord(
         url=url,
         normalized_url=normalize(url),
@@ -194,18 +172,14 @@ def _failed_record(url: str, result) -> ManifestRecord:
         status="failed",
         content_type="",
         size_bytes=0,
-        metadata={"reason": result.reason, "http_status": result.status},
+        metadata={"reason": reason, "http_status": http_status},
         links=None,
     )
 
 
 async def _drain_other_bucket(state, records_by_url, out_dir, llm_client) -> None:
     """Run the batched LLM classifier over ``state.pending_other`` and relabel in place.
-
-    Processes descriptors in chunks of ``LLM_BATCH_SIZE``; each batch is one client call.
-    Fully graceful -- ``classify_other_batch`` degrades to ``{}`` on any failure, so this
-    loop can only improve labels, never corrupt the crawl.
-    """
+    Degrades to a no-op on failure -- can only improve labels, never corrupt the crawl."""
     pending = state.pending_other
     for start in range(0, len(pending), LLM_BATCH_SIZE):
         batch = pending[start:start + LLM_BATCH_SIZE]
