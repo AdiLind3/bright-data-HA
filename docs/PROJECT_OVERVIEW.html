@@ -1,0 +1,483 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Web Crawler — Project Overview</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #ffffff;
+    --bg-alt: #f5f6f8;
+    --text: #1a1d23;
+    --text-dim: #565d6b;
+    --border: #dfe2e7;
+    --accent: #2f5ed6;
+    --accent-bg: #eaf0ff;
+    --code-bg: #f0f1f4;
+    --warn-bg: #fff6e5;
+    --warn-border: #e3b341;
+    --ok-bg: #eafaf0;
+    --ok-border: #3fb950;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14161a;
+      --bg-alt: #1b1e24;
+      --text: #e6e8eb;
+      --text-dim: #9aa2b1;
+      --border: #2c3038;
+      --accent: #6d94ff;
+      --accent-bg: #1c2740;
+      --code-bg: #20232a;
+      --warn-bg: #2a230f;
+      --warn-border: #a67c1e;
+      --ok-bg: #10261a;
+      --ok-border: #2e8a4f;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #14161a; --bg-alt: #1b1e24; --text: #e6e8eb; --text-dim: #9aa2b1;
+    --border: #2c3038; --accent: #6d94ff; --accent-bg: #1c2740; --code-bg: #20232a;
+    --warn-bg: #2a230f; --warn-border: #a67c1e; --ok-bg: #10261a; --ok-border: #2e8a4f;
+  }
+  :root[data-theme="light"] {
+    --bg: #ffffff; --bg-alt: #f5f6f8; --text: #1a1d23; --text-dim: #565d6b;
+    --border: #dfe2e7; --accent: #2f5ed6; --accent-bg: #eaf0ff; --code-bg: #f0f1f4;
+    --warn-bg: #fff6e5; --warn-border: #e3b341; --ok-bg: #eafaf0; --ok-border: #3fb950;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    line-height: 1.6;
+  }
+  .layout { display: flex; max-width: 1280px; margin: 0 auto; }
+  nav.toc {
+    position: sticky;
+    top: 0;
+    align-self: flex-start;
+    width: 240px;
+    flex-shrink: 0;
+    padding: 2rem 1rem 2rem 1.5rem;
+    height: 100vh;
+    overflow-y: auto;
+    border-right: 1px solid var(--border);
+  }
+  nav.toc h2 { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-dim); margin: 1.25rem 0 0.4rem; }
+  nav.toc h2:first-child { margin-top: 0; }
+  nav.toc a { display: block; color: var(--text-dim); text-decoration: none; font-size: 0.9rem; padding: 0.15rem 0; }
+  nav.toc a:hover { color: var(--accent); }
+  main { flex: 1; min-width: 0; padding: 2.5rem 3rem 6rem; }
+
+  h1 { font-size: 2rem; margin-bottom: 0.3rem; }
+  .subtitle { color: var(--text-dim); margin-top: 0; margin-bottom: 2.5rem; }
+  section { margin-bottom: 3.5rem; scroll-margin-top: 1rem; }
+  h2 { font-size: 1.4rem; border-bottom: 1px solid var(--border); padding-bottom: 0.5rem; margin-top: 0; }
+  h3 { font-size: 1.1rem; color: var(--accent); }
+  p { max-width: 74ch; }
+  code {
+    background: var(--code-bg);
+    padding: 0.15em 0.4em;
+    border-radius: 4px;
+    font-size: 0.9em;
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  }
+  pre {
+    background: var(--code-bg);
+    padding: 1rem 1.25rem;
+    border-radius: 8px;
+    overflow-x: auto;
+    font-size: 0.85rem;
+    line-height: 1.5;
+  }
+  pre code { background: none; padding: 0; }
+  table { border-collapse: collapse; width: 100%; max-width: 900px; margin: 1rem 0; }
+  th, td { text-align: left; padding: 0.5rem 0.8rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--text-dim); font-weight: 600; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.03em; }
+  td code { white-space: nowrap; }
+
+  .callout { border: 1px solid var(--border); border-left: 4px solid var(--accent); background: var(--accent-bg); border-radius: 6px; padding: 0.9rem 1.2rem; margin: 1.2rem 0; max-width: 74ch; }
+  .callout.warn { border-left-color: var(--warn-border); background: var(--warn-bg); }
+  .callout.ok { border-left-color: var(--ok-border); background: var(--ok-bg); }
+  .callout p:first-child { margin-top: 0; }
+  .callout p:last-child { margin-bottom: 0; }
+
+  .diagram {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 1.5rem 0;
+  }
+  .box {
+    border: 1px solid var(--border);
+    background: var(--bg-alt);
+    border-radius: 8px;
+    padding: 0.9rem 1.1rem;
+    min-width: 150px;
+  }
+  .box .name { font-weight: 600; }
+  .box .file { color: var(--text-dim); font-size: 0.8rem; font-family: monospace; }
+  .arrow { color: var(--text-dim); font-size: 1.4rem; padding: 0 0.2rem; }
+
+  details.qa {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    margin-bottom: 0.75rem;
+    padding: 0;
+    max-width: 78ch;
+  }
+  details.qa summary {
+    cursor: pointer;
+    padding: 0.9rem 1.1rem;
+    font-weight: 600;
+    list-style: none;
+  }
+  details.qa summary::-webkit-details-marker { display: none; }
+  details.qa summary::before { content: "▸ "; color: var(--accent); }
+  details.qa[open] summary::before { content: "▾ "; }
+  details.qa .answer { padding: 0 1.1rem 1.1rem; color: var(--text); }
+  details.qa .answer p:first-child { margin-top: 0; }
+
+  .badge { display: inline-block; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em; padding: 0.15rem 0.5rem; border-radius: 4px; background: var(--code-bg); color: var(--text-dim); margin-left: 0.4rem; }
+
+  @media (max-width: 900px) {
+    .layout { flex-direction: column; }
+    nav.toc { position: static; width: auto; height: auto; border-right: none; border-bottom: 1px solid var(--border); }
+    main { padding: 1.5rem; }
+  }
+</style>
+</head>
+<body>
+<div class="layout">
+  <nav class="toc">
+    <h2>Overview</h2>
+    <a href="#what">What it does</a>
+    <a href="#requirements">Assignment requirements</a>
+    <h2>Architecture</h2>
+    <a href="#diagram">Layer diagram</a>
+    <a href="#modules">Module map</a>
+    <a href="#lifecycle">A URL's lifecycle</a>
+    <a href="#failure">Failure handling</a>
+    <h2>Working with it</h2>
+    <a href="#running">Running it</a>
+    <a href="#extending">Extending it</a>
+    <a href="#tradeoffs">Known limitations</a>
+    <h2>Interview prep</h2>
+    <a href="#qa">Q&amp;A</a>
+  </nav>
+  <main>
+    <h1>Web Crawler — Project Overview</h1>
+    <p class="subtitle">How it works, how it's built, and how to talk about it in a code review.</p>
+
+    <section id="what">
+      <h2>What this project does</h2>
+      <p>
+        A from-scratch async site crawler. Given a seed URL, it walks the site staying on the
+        seed's exact domain, downloads four content types (HTML, images, videos, PDFs) into
+        type-separated folders, extracts one metadata field per type, and writes a
+        <code>manifest.json</code> plus a SQLite audit trail. Every fetch goes through a single
+        black-box HTTP endpoint (<code>GET /fetch?url=</code>) that the crawler treats as given —
+        it is never implemented here, only adapted to.
+      </p>
+      <p>
+        The graded core isn't "can it download files" — it's <strong>failure handling</strong>.
+        The endpoint deliberately returns 404/403/429/500, and the same URL can return different
+        codes on different attempts. The crawler has to tell permanent failures from transient
+        ones, back off without being told exactly how, never save the same content twice, and
+        keep going when one page is broken.
+      </p>
+    </section>
+
+    <section id="requirements">
+      <h2>Assignment requirements → where they're met</h2>
+      <table>
+        <tr><th>Requirement</th><th>Where</th></tr>
+        <tr><td>Same-domain crawl from a seed URL</td><td><code>urls.same_domain</code>, enforced in <code>crawler._enqueue_links</code></td></tr>
+        <tr><td>Never visit / never save a URL twice</td><td>synchronous <code>state.visited</code> check-and-add (visit dedup) + SQLite <code>urls</code> primary key (save dedup)</td></tr>
+        <tr><td>Four content types, separate directories</td><td><code>content.classify</code> + <code>processors.process</code>, saved under <code>output/{html,images,videos,pdfs,other}/</code></td></tr>
+        <tr><td>One processing step per type, recorded</td><td><code>processors.py</code>'s per-type extractors → <code>ManifestRecord.metadata</code> → <code>manifest.json</code></td></tr>
+        <tr><td>Resilience — one bad page doesn't crash the run</td><td>per-worker <code>try/except Exception</code> in <code>crawler._worker</code>; <code>fetch_with_retry</code> never raises on HTTP outcomes</td></tr>
+        <tr><td>Don't overwhelm the API</td><td>global 429 back-pressure pause (<code>state.pause_until</code>) shared across all workers</td></tr>
+        <tr><td>Meaningful logging</td><td><code>logging</code> throughout, structured per-URL info/debug/warning lines</td></tr>
+        <tr><td>Persistence (recommended)</td><td><code>store.py</code> — SQLite write-through mirror of every URL's status</td></tr>
+        <tr><td>README, AI worklog, transcripts</td><td><code>README.md</code>, <code>AI_WORKLOG.md</code>, <code>ai-transcripts/</code></td></tr>
+      </table>
+    </section>
+
+    <section id="diagram">
+      <h2>Layer diagram</h2>
+      <p>Each module has one job. Nothing reimplements another module's decision.</p>
+      <div class="diagram">
+        <div class="box"><div class="name">CLI</div><div class="file">cli.py</div></div>
+        <span class="arrow">→</span>
+        <div class="box"><div class="name">Orchestrator</div><div class="file">crawler.py</div></div>
+        <span class="arrow">→</span>
+        <div class="box"><div class="name">Fetch + retry</div><div class="file">fetcher.py</div></div>
+        <span class="arrow">→</span>
+        <div class="box"><div class="name">Classify + extract</div><div class="file">content.py<br>processors.py</div></div>
+        <span class="arrow">→</span>
+        <div class="box"><div class="name">Persist</div><div class="file">store.py<br>manifest.py</div></div>
+      </div>
+      <div class="diagram">
+        <div class="box"><div class="name">Dedup key</div><div class="file">urls.py — normalize / same_domain</div></div>
+        <span class="arrow">↑ used by everything above</span>
+      </div>
+      <p>
+        <code>client.py</code> sits beside the orchestrator as the transport adapter
+        (<code>fetch_direct</code> for the live CLI, swappable for tests) — it's the only place
+        that knows how to talk HTTP to the black-box endpoint.
+      </p>
+    </section>
+
+    <section id="modules">
+      <h2>Module map</h2>
+      <table>
+        <tr><th>File</th><th>Responsibility</th></tr>
+        <tr><td><code>urls.py</code></td><td>The one dedup key (<code>normalize</code>) and the one domain-boundary check (<code>same_domain</code>). Pure, no IO.</td></tr>
+        <tr><td><code>state.py</code></td><td>Per-crawl mutable state shared by workers: <code>visited</code> set, global 429 <code>pause_until</code>, the <code>other</code>-bucket queue for the LLM pass.</td></tr>
+        <tr><td><code>fetcher.py</code></td><td>The one retry/back-pressure policy. Maps a status code to permanent-fail / retry / global-pause and returns a <code>FetchResult</code> value — never raises on an HTTP outcome.</td></tr>
+        <tr><td><code>client.py</code></td><td>Transport adapters that call the black-box endpoint (<code>fetch_direct</code> live; a gateway-style <code>fetch_url</code> also exists but isn't wired into the CLI).</td></tr>
+        <tr><td><code>content.py</code></td><td>Pure classification: bytes + headers + URL → <code>(type, ext)</code>, through a layered chain (body-sniff → header → extension → magic bytes → <code>other</code>).</td></tr>
+        <tr><td><code>processors.py</code></td><td>Turns a successful fetch into a saved file + a <code>ManifestRecord</code>: the per-type metadata extraction the assignment asks for, plus filename collision avoidance.</td></tr>
+        <tr><td><code>llm_fallback.py</code></td><td>Optional, batched Gemini re-classification of whatever landed in <code>other</code>. Feature-flagged, fully graceful — degrades to a no-op on any failure.</td></tr>
+        <tr><td><code>models.py</code></td><td>Shared dataclasses (<code>ManifestRecord</code>, <code>OtherDescriptor</code>) every later layer builds records against.</td></tr>
+        <tr><td><code>crawler.py</code></td><td>The orchestrator: bounded worker pool over one <code>asyncio.Queue</code>, synchronous visited dedup, termination via <code>queue.join()</code>.</td></tr>
+        <tr><td><code>store.py</code></td><td>SQLite write-through audit mirror — not the dedup gate, just a queryable record of what happened.</td></tr>
+        <tr><td><code>manifest.py</code></td><td>Derives <code>manifest.json</code> from the in-memory records at end-of-run.</td></tr>
+        <tr><td><code>cli.py</code> / <code>__main__.py</code></td><td>Argument parsing, wiring every layer together, the one shared <code>httpx.AsyncClient</code>, top-level fatal-error handling.</td></tr>
+        <tr><td><code>mock_api.py</code></td><td>An injectable stand-in for the black-box fetch endpoint — same wire shape, used by tests and local runs.</td></tr>
+      </table>
+    </section>
+
+    <section id="lifecycle">
+      <h2>A URL's lifecycle, end to end</h2>
+      <ol>
+        <li>The seed is normalized (<code>urls.normalize</code>) and added to <code>state.visited</code> <em>before</em> any worker starts — the first dedup decision is made synchronously, up front.</li>
+        <li>A free worker pulls <code>(url, depth)</code> off the queue, upserts a <code>pending</code> row in SQLite, and checks the global 429 pause — if another worker just got rate-limited, it waits with everyone else.</li>
+        <li><code>fetch_with_retry</code> calls the injected <code>fetch</code>. 404/403 → permanent failure, recorded and dropped. 500/transport error → retried with capped jittered backoff. 429 → the global pause is advanced and every worker waits on the same deadline.</li>
+        <li>On success, <code>content.classify</code> decides the type, <code>processors.process</code> saves the file under the right folder and extracts its one metadata field, and a <code>ManifestRecord</code> is built.</li>
+        <li>The store is updated (<code>mark_saved</code> or <code>mark_failed</code>). If the page was HTML, its links are resolved against the page URL, filtered to same-domain and within <code>--max-depth</code>, and — <em>synchronously, no <code>await</code> in between</em> — checked against and added to <code>visited</code> before being enqueued.</li>
+        <li>When the queue drains, <code>queue.join()</code> returns, workers are cancelled, and (if <code>--llm-fallback</code> is on) the batched Gemini pass runs once, single-threaded, over whatever ended up in <code>other</code>.</li>
+        <li><code>manifest.json</code> is written from the collected records.</li>
+      </ol>
+    </section>
+
+    <section id="failure">
+      <h2>Failure handling, concretely</h2>
+      <table>
+        <tr><th>Status</th><th>Decision</th><th>Why</th></tr>
+        <tr><td><code>200</code></td><td>Return — decode, classify, save</td><td>—</td></tr>
+        <tr><td><code>404</code></td><td>Permanent, no retry</td><td>The URL doesn't exist; retrying wastes a request</td></tr>
+        <tr><td><code>403</code></td><td>Permanent, no retry</td><td>Retrying as-is won't change anything about why it was blocked</td></tr>
+        <tr><td><code>429</code></td><td>Global pause, all workers wait, capped at <code>max_backpressure_attempts</code></td><td>Rate limiting is a signal about the whole session, not one URL — one worker's 429 should slow everyone down</td></tr>
+        <tr><td><code>500</code> / transport error</td><td>Retry with capped exponential backoff + jitter, budgeted per-request (<code>max_attempts</code>)</td><td>Might work next time; jitter avoids synchronized retry storms across workers</td></tr>
+        <tr><td>anything else</td><td>Treated as transient <code>RETRY</code></td><td>An unrecognized code is safer to retry than to silently drop</td></tr>
+      </table>
+      <div class="callout">
+        <p><strong>Resilience beyond the status table:</strong> every worker's main loop is
+        wrapped in a broad <code>except Exception</code> — a parser crash on one malformed PDF
+        logs and moves on, it does not take down the crawl. Store writes are separately
+        swallowed-and-logged so a broken DB can't crash a URL either. Only genuinely fatal,
+        non-per-URL errors (the store failing to <em>open</em>, for instance) propagate to a
+        non-zero process exit.</p>
+      </div>
+    </section>
+
+    <section id="running">
+      <h2>Running it</h2>
+      <pre><code>pip install -e .[dev]
+python -m crawler.cli --seed https://example.com --max-depth 3 --workers 5</code></pre>
+      <p>See the README for the full flag table and output layout. The optional
+      <code>--llm-fallback</code> needs <code>GEMINI_API_KEY</code>/<code>GOOGLE_API_KEY</code>,
+      loaded from a <code>.env</code> file via <code>python-dotenv</code> if not already
+      exported.</p>
+    </section>
+
+    <section id="extending">
+      <h2>Extending it</h2>
+      <h3>Add a new content type</h3>
+      <p>Extend <code>content.py</code>'s MIME/extension maps and add one extractor function in
+      <code>processors.py</code> following the existing shape (bytes in, a small metadata dict
+      out). No other module needs to change — <code>process</code> already dispatches on
+      <code>classify</code>'s result.</p>
+      <h3>Swap the persistence backend</h3>
+      <p><code>Store</code> is the only module that knows SQL exists. Replacing it with Postgres
+      or Redis means reimplementing its four async methods
+      (<code>upsert_pending</code>/<code>mark_saved</code>/<code>mark_failed</code>/<code>read_records</code>)
+      against the new backend — <code>crawler.py</code> only ever calls through that interface.</p>
+      <h3>Point it at a different fetch endpoint</h3>
+      <p>Write a new adapter matching <code>client.py</code>'s shape
+      (<code>async def fetch(url) -> envelope</code>) and pass it into <code>run()</code>'s
+      <code>fetch</code> parameter — <code>fetch_with_retry</code> is endpoint-agnostic by
+      design (dependency inversion: it depends on the callable's shape, not a concrete client).</p>
+      <h3>Add resumability</h3>
+      <p>Not built (see limitations below), but the shape is there: <code>Store</code> already
+      persists every URL's status. A resume path would seed <code>state.visited</code> and the
+      queue from the DB's <code>saved</code>/<code>failed</code> rows on startup instead of
+      starting empty.</p>
+      <h3>Add politeness / robots.txt</h3>
+      <p>Would live as a check inside <code>_enqueue_links</code> (or a pre-filter before
+      <code>queue.put_nowait</code>), alongside the existing depth/domain/visited filters —
+      same shape, one more condition.</p>
+    </section>
+
+    <section id="tradeoffs">
+      <h2>Known limitations (deliberately out of scope)</h2>
+      <p>Per YAGNI — not built because the assignment didn't call for them, not because they're
+      hard:</p>
+      <ul>
+        <li>No resumability across process restarts (the DB has the data; nothing reads it back in yet)</li>
+        <li>No distributed queue (Redis, etc.) — a single process, in-memory queue is enough at this scale</li>
+        <li>No robots.txt / politeness delays beyond the required back-pressure</li>
+        <li>No content-hash dedup — dedup is by normalized URL only</li>
+        <li>No redirect (3xx) following — not in the assignment's status-code table</li>
+        <li>No Docker / server DB — SQLite is a single file, no ops burden for this scope</li>
+        <li><code>client.fetch_url</code> (superseded by <code>fetch_direct</code>) decodes JSON synchronously rather than via <code>asyncio.to_thread</code> — low priority since it's off the live path</li>
+        <li><code>--llm-fallback</code> has full unit coverage but no true end-to-end smoke test</li>
+      </ul>
+    </section>
+
+    <section id="qa">
+      <h2>Q&amp;A — likely code review questions</h2>
+
+      <details class="qa">
+        <summary>Why SQLite instead of Redis or Postgres?</summary>
+        <div class="answer"><p>The assignment explicitly says persistence is recommended but any
+        well-used simple option beats a complex one used poorly, and an external service is only
+        worth it if it genuinely helps. This crawler is a single process on a single machine —
+        there's no second consumer of the queue, no multi-machine coordination, nothing that
+        needs Redis's pub/sub or Postgres's concurrent-writer story. SQLite is one file, zero ops,
+        and <code>store.py</code> isolates it behind four async methods, so swapping it later is a
+        contained change, not a rewrite.</p></div>
+      </details>
+
+      <details class="qa">
+        <summary>How do you guarantee a URL is never fetched or saved twice under concurrency?</summary>
+        <div class="answer"><p>Two separate guarantees. <strong>Visit</strong> dedup is the
+        in-memory <code>state.visited</code> set, checked and added with no <code>await</code>
+        between the two operations in <code>_enqueue_links</code> — since Python's asyncio is
+        single-threaded and cooperative, "no await between check and add" means no other
+        coroutine can interleave there, so two workers can never both decide a URL is new.
+        <strong>Save</strong> dedup is separately enforced by the store's
+        <code>normalized_url</code> primary key with <code>ON CONFLICT</code> upserts, so even a
+        theoretical double-enqueue would still collapse to one row.</p></div>
+      </details>
+
+      <details class="qa">
+        <summary>What happens if the API returns 429 in the middle of a crawl?</summary>
+        <div class="answer"><p>The worker that sees the 429 computes a wait (from
+        <code>Retry-After</code> if present, otherwise capped backoff) and calls
+        <code>state.advance_pause</code>, which sets <code>pause_until</code> to
+        <code>max(current, now + wait)</code> — never backwards, so a later, shorter 429 can't
+        shrink an already-longer pause. Every worker checks <code>pause_until</code> before its
+        <em>next</em> fetch and sleeps until it passes, re-checking in a loop in case another
+        worker's 429 extends the deadline again while it's asleep. The result: one 429 slows the
+        whole crawl, not just the URL that triggered it.</p></div>
+      </details>
+
+      <details class="qa">
+        <summary>Why is the visited check-and-add synchronous instead of using a lock?</summary>
+        <div class="answer"><p>Because asyncio coroutines only yield control at an
+        <code>await</code> point. As long as there's no <code>await</code> between
+        <code>if url not in visited</code> and <code>visited.add(url)</code>, the two statements
+        execute as one atomic step from every other coroutine's perspective — a lock would be
+        solving a problem that doesn't exist here and would add overhead for nothing. This is
+        called out explicitly in the module docstring precisely because it's a subtle invariant
+        that's easy to break by accident (e.g. by adding a logging <code>await</code> in the
+        wrong place).</p></div>
+      </details>
+
+      <details class="qa">
+        <summary>How would you scale this to crawl multiple domains, or across machines?</summary>
+        <div class="answer"><p>Multiple domains on one machine: run one <code>crawler.run()</code>
+        invocation per seed — <code>state</code> and the queue are already per-crawl, not global,
+        so nothing needs to change to run several concurrently, just orchestration around calling
+        <code>run()</code> multiple times. Across machines: the in-memory queue and visited set
+        would need to move to something shared (Redis, a DB-backed queue) — this is exactly the
+        "distributed queue" item in the known-limitations list, deliberately not built because
+        this assignment's scale didn't call for it.</p></div>
+      </details>
+
+      <details class="qa">
+        <summary>How do you detect a URL whose Content-Type header lies?</summary>
+        <div class="answer"><p><code>content.classify</code>'s first check, before even looking
+        at the header, is a body sniff for unmistakable HTML markers. If a URL is served as
+        <code>image/jpeg</code> but the body actually starts with <code>&lt;!DOCTYPE html&gt;</code>,
+        the sniff wins and it's classified as HTML anyway. This came from a real e2e fixture
+        (<code>header_lie.jpg</code>) that exposed the gap — the original chain trusted the header
+        first and got it wrong.</p></div>
+      </details>
+
+      <details class="qa">
+        <summary>Why does the LLM fallback run once at the end instead of per-URL during the crawl?</summary>
+        <div class="answer"><p>Three reasons: it's optional and shouldn't slow down the
+        required path; batching many <code>other</code>-bucket items into one Gemini call is
+        cheaper and faster than one call per ambiguous URL; and running it strictly after all
+        workers finish means there's no concurrency to reason about — <code>_drain_other_bucket</code>
+        is plain sequential code, not something that has to coordinate with in-flight workers.</p></div>
+      </details>
+
+      <details class="qa">
+        <summary>What happens if the SQLite store fails to write?</summary>
+        <div class="answer"><p>The write is wrapped in <code>try/except</code>, logged at
+        <code>WARNING</code>, and swallowed — the store is a write-through <em>audit</em> layer,
+        not the authoritative dedup gate (that's the in-memory <code>visited</code> set), so
+        losing a DB write loses observability for that one row, not correctness of the crawl
+        itself. The one place reads are allowed to raise is <code>read_records</code>, which only
+        runs once at the very end for manifest generation — if that fails, something is
+        genuinely wrong and failing loud is correct.</p></div>
+      </details>
+
+      <details class="qa">
+        <summary>Why google-genai and not google-generativeai?</summary>
+        <div class="answer"><p><code>google-generativeai</code> was deprecated in November 2025;
+        <code>google-genai</code> is its replacement client library. The dependency is also
+        entirely optional (<code>pip install .[llm]</code>) and the whole feature degrades
+        gracefully to a no-op if it's not installed, the flag is off, or no API key is
+        found — <code>_build_llm_client</code> never lets a missing or misbehaving LLM
+        dependency take down the core crawl.</p></div>
+      </details>
+
+      <details class="qa">
+        <summary>Tell me about a real bug you hit and how you found it.</summary>
+        <div class="answer"><p>Two good examples. First: running the crawler against real sites
+        (not just the test fixtures) showed zero images or videos were ever saved, despite pages
+        genuinely linking them — <code>_html_meta</code> only ever extracted <code>&lt;a href&gt;</code>
+        anchors, never <code>&lt;img src&gt;</code>/<code>&lt;video src&gt;</code>, so asset URLs
+        were never even discovered to enqueue. Fixed test-first once the real-world symptom made
+        the gap obvious — the unit tests alone hadn't caught it because they only tested anchor
+        extraction. Second: <code>--llm-fallback</code> kept warning "no API key found" despite a
+        populated <code>.env</code> file, because nothing in the project ever loaded <code>.env</code>
+        into the process environment — no <code>python-dotenv</code>, no <code>load_dotenv()</code>
+        call anywhere. Root-caused by grepping the whole repo for <code>dotenv</code> and finding
+        nothing, then fixed by adding the dependency and a <code>load_dotenv(find_dotenv(usecwd=True))</code>
+        call before the key is read.</p></div>
+      </details>
+
+      <details class="qa">
+        <summary>What would you test that isn't tested yet?</summary>
+        <div class="answer"><p>A true end-to-end smoke test that drives a real crawl with
+        <code>--llm-fallback</code> on, rather than relying on unit coverage of
+        <code>llm_fallback.py</code> and the CLI's client-construction guard in isolation. Also a
+        resumability test, if that feature were ever built — right now there's nothing to test
+        because there's nothing to resume.</p></div>
+      </details>
+
+      <details class="qa">
+        <summary>Why a bounded worker pool instead of one task per URL with a global concurrency limit (e.g. a semaphore)?</summary>
+        <div class="answer"><p>Both approaches bound concurrency, but a fixed pool over one
+        queue keeps the lifecycle simpler: workers are created once, run until the queue drains,
+        and are cancelled — there's no per-URL task creation/teardown churn, and
+        <code>queue.join()</code> gives a clean, built-in termination signal instead of manually
+        tracking outstanding task counts.</p></div>
+      </details>
+
+    </section>
+  </main>
+</div>
+</body>
+</html>
