@@ -234,3 +234,66 @@ absence of an R3 review as a known process gap, not an oversight to paper over._
 - `PROGRESS.md` reconciled: its header had been stale since the R4 session (claiming R4 was still
   uncommitted; `git log` showed it landed, plus one further commit - `f954f9d` - that neither
   `PROGRESS.md` nor `AI_WORKLOG.md` had mentioned at all until this session).
+
+## 2026-07-23 - R6 post-audit fixes (Claude Code, Sonnet 5)
+
+- User requested a strict submission-readiness review: "is it ready for submission, does it
+  fulfill the assignment, and is it over-engineered." Three read-only audit subagents (general-
+  purpose type, dispatched in parallel) covered this independently: (1) requirements compliance
+  against `plans/junior-mid_assignment.md`, item by item; (2) a strict CLAUDE.md-standards review
+  (async guardrails, SOLID/DRY/YAGNI, error handling); (3) a simplification/over-engineering audit
+  (reuse, simplification, efficiency, altitude). All three converged independently on the same
+  handful of concrete findings, which is why they were trusted rather than re-verified from
+  scratch.
+- **Findings and the user's explicit decisions** (via `AskUserQuestion`, not assumed):
+  - `llm_fallback.py` flagged by two agents as the single biggest over-engineering candidate (not
+    even mentioned as nice-to-have in `REQUIREMENTS.md`). **User chose to keep it**, so it was
+    left as-is and the README's Approach section gained a paragraph explicitly framing it as a
+    deliberate optional extra beyond the assignment's graded scope, not accidental scope creep.
+  - Three small issues were fixed together, test-first where the change touched graded logic:
+    (a) `--max-depth`'s default disagreed across `cli.py` (`5`), `crawler.run()` (`3`), and the
+    README (`3`) - `cli.py` changed to `3` to match the other two (the user asked for this
+    directly, mid-turn, before the broader fix batch even started); (b) `client.py`'s `fetch_url`
+    JSON-gateway adapter was dead code (confirmed via grep: never called outside its own 11-test
+    file; `fetch_direct` is what `cli.py` actually uses, and duplicated `fetch_direct`'s
+    transport-error-translation block) - deleted along with `tests/test_client.py` in full;
+    (c) a resilience gap in `crawler.py`'s worker: an exception raised inside `process()` for any
+    reason other than its own save-`OSError` path (e.g. a `classify()` bug) was silently absorbed
+    by the worker's outer `except Exception`, so the URL vanished from the manifest with no
+    record at all - a genuine violation of "every fetched URL yields a row." Fixed test-first (new
+    red test `test_process_exception_yields_failed_record_not_a_silent_drop` in
+    `tests/test_crawler.py`, confirmed failing before the fix), by wrapping the `process()` call
+    in its own try/except that produces a `status="failed"` `ManifestRecord`. This required
+    generalizing `_failed_record(url, result)` to `_failed_record(url, reason, http_status=None)`
+    since a process()-stage exception has no fetch `result` object to read `.reason`/`.status`
+    from; both call sites (fetch failure, process exception) were updated to the new signature.
+  - `_mvhd_duration` (a hand-rolled MP4 `mvhd`-box byte parser in `processors.py`, existing only
+    to make synthetic test-fixture videos report a duration despite `pymediainfo` being unable to
+    read them) was flagged by the strict reviewer as the "strongest over-engineering candidate":
+    complexity added to agree with a test fixture, not with real video files. **First proposed as
+    a straightforward removal**, but before touching it a check of `tests/test_eval.py` (the
+    graded e2e harness) surfaced a real blocker: Axis 4 asserts crawler duration matches the
+    *oracle's* (`tests/fixtures/oracle_generator.py`) ground truth within 1.0s, and the oracle
+    independently has the identical mvhd fallback, so removing the crawler's copy would make it
+    disagree with its own grading harness on the synthetic fixture (duration `None` vs oracle's
+    `5.0`). Surfaced this conflict back to the user rather than proceeding blindly (per
+    `superpowers:receiving-code-review`'s "push back with technical reasoning" - the original
+    review's "just remove it" recommendation didn't account for the harness dependency). **User
+    chose to remove it anyway and relax the test.** Removed `_mvhd_duration` and simplified
+    `_video_meta` to rely on `pymediainfo` alone (honest `duration=None` on unreadable stubs);
+    relaxed `tests/test_eval.py`'s Axis 4 video branch to only assert accuracy when *both* the
+    crawler and the oracle report a duration, rather than requiring the crawler to match a
+    synthetic-fixture-specific parsing quirk. Updated `tests/test_processors.py`'s mvhd tests to
+    match the new behavior (rename + assert `None` instead of `5.0`).
+- **Gemini review attempted, could not run**: `mcp__gemini-bridge__consult_gemini_with_files`
+  returned "Error: Gemini CLI not found" (unlike the earlier `.env`-fix session, where a direct
+  CLI invocation worked around the MCP tool's resolution issue - this time `gemini-cli` itself
+  isn't installed in the environment at all). Asked the user how to proceed rather than silently
+  skipping the CLAUDE.md-mandated review gate; **user chose to skip external review for this
+  diff** given its small, low-risk scope (dead-code removal, a resilience fix, a test
+  simplification), accepting the gap explicitly rather than having it happen unnoticed.
+- Full suite after all changes: **124 passed, 0 failed** (134 prior − 11 tests deleted with
+  `test_client.py` + 1 new test for the `process()`-exception fix).
+- README updated to match: the `mvhd`-fallback description in the Approach section removed, the
+  new `llm_fallback.py`-is-optional-scope paragraph added, the stale `fetch_url` "what I'd add"
+  note removed and replaced with a short note that it was deleted (not just deferred).

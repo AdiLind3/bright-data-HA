@@ -1,34 +1,30 @@
 # PROGRESS — Web Crawler
 
-_Last updated: 2026-07-22 · Current phase: R4 (crawler orchestration + SQLite store + CLI) implemented + Gemini-reviewed (2 passes), UNCOMMITTED_
+_Last updated: 2026-07-23 · Current phase: R6 (deliverables finalization) — post-audit fixes done, UNCOMMITTED_
 
 ## Current state (one paragraph)
-**R0-R3 are committed to `main`** (R3a/R3b are `9670f81`/`aedc83a`; PROGRESS.md was stale about this).
-**R4 (the full scope: `crawler.py` + `store.py` + `cli.py`/`manifest.py`/`__main__.py`) is now fully
-implemented, test-first, and Gemini-reviewed across two passes — all findings addressed — but NOT yet
-committed** (awaiting permission). New: `crawler/crawler.py` (bounded worker pool over one
-`asyncio.Queue`, the synchronous visited check-and-add, global 429 pause honored via a re-checking
-wait loop, end-of-run LLM drain), `crawler/store.py` (SQLite write-through: `urls`+`metadata` tables +
-a `records` view for the harness; every write via `asyncio.to_thread`, swallowed on failure),
-`crawler/manifest.py` (derives `manifest.json` from the in-memory records, paths relative to
-`--out-dir`), `crawler/cli.py`+`crawler/__main__.py` (`python -m crawler.cli`, one shared
-`httpx.AsyncClient` for the whole crawl), and `crawler/client.py` gained `fetch_direct` (plain-HTTP
-adapter for the fixture server, base64-body-shaped like `mock_api` so `fetch_with_retry`'s own decode
-stays the only decode). `crawler/state.py` gained `visited: set[str]`.
-**Two R3 prerequisite fixes were required and made test-first**, each its own subagent pair: (1)
-`content.classify` — an HTML-body-sniff override so a lying binary `Content-Type` (e.g. `image/jpeg`
-on an HTML body) still classifies `html` (the `header_lie.jpg` e2e case); (2) `processors._video_meta`
-— an `mvhd`-box duration fallback matching the oracle's own fallback, for synthetic MP4 fixtures
-`pymediainfo` can't read. The Axis-1 oracle/harness tension was resolved by **fixing the oracle**
-(`on_domain_urls` now excludes error routes, saved-only) per your decision.
-**Full suite: 125 passed, 0 failed** — all 5 `test_eval.py` e2e tests now green (previously 4 red on
-`No module named crawler.cli`).
-**Gemini review, pass 1**: 2 Major (no shared HTTP session across a crawl; worker always called
-`store.mark_saved` even when `process()` itself reported `status="failed"`, causing DB/manifest
-drift), 2 Minor (429 wait didn't re-check after an extended pause; `store._read_records_sync` could
-leak `row_factory=sqlite3.Row` on a mid-query exception), 1 Nit (JSON decode not off-thread in the
-pre-existing `fetch_url`, left as a follow-up, out of R4 scope). **Pass 2** (test-first fixes for all
-4): verified FIXED, no new issues, verdict SHIP.
+**R0–R4 are committed to `main`** (`00422fc` through `f954f9d`). **R6 (deliverables finalization)**
+covers: (1) `.env` load fix, test-first, Gemini-reviewed clean; (2) `AI_WORKLOG.md` backfilled
+with R2/R2b/R3/`f954f9d` entries; (3) `ai-transcripts/` populated (18 sessions via
+`tools/export_transcripts.py`, one leaked key found+redacted before writing); (4) `README.md`'s
+three `_TODO_` sections filled with real content; (5) `docs/PROJECT_OVERVIEW.html` interview
+explainer. **New this pass:** a three-agent audit (requirements compliance, strict CLAUDE.md
+standards review, over-engineering/simplification) confirmed all 8 core requirements pass but
+flagged a submission blocker (deliverables uncommitted) and concrete code issues. Per the user's
+decisions, fixed: the `--max-depth` default mismatch (`cli.py` now `3`, matching `crawler.run()`
+and the README); deleted the dead `fetch_url()` JSON-gateway adapter in `client.py` (never called
+outside its own tests; `fetch_direct()` is the live path) and its 11-test file; a resilience gap
+where a `process()` exception (other than its own save-`OSError` path) silently dropped the URL
+from the manifest — now yields a `status="failed"` record via generalized
+`_failed_record(url, reason, http_status=None)`; removed the hand-rolled `_mvhd_duration` MP4
+box parser (existed only to satisfy synthetic test fixtures) so `_video_meta` honestly reports
+`duration=None` when pymediainfo can't read a file, with `tests/test_eval.py` Axis 4 relaxed to
+only check duration accuracy when both crawler and oracle report one. README updated to match,
+plus a note documenting `llm_fallback.py` as a deliberate optional extra beyond the assignment's
+scope (kept, not cut, per the user's explicit choice). **Full suite: 124 passed** (134 prior − 11
+deleted `fetch_url` tests + 1 new resilience-gap test). **Gemini review could not run**
+(gemini-cli not installed in this environment); per the user's explicit choice this diff proceeds
+without it rather than blocking on a tooling gap — flagged here, not silently skipped.
 
 ## Done
 - [x] Planning docs (requirements / findings / PRD / roadmap / R1-R5 deep dives) — committed
@@ -38,27 +34,42 @@ pre-existing `fetch_url`, left as a follow-up, out of R4 scope). **Pass 2** (tes
 - [x] e2e black-box harness + fixture site — committed (`eef0ba6`)
 - [x] R2 429 back-pressure cap (`max_backpressure_attempts`) + tests — committed (`8b8d103`)
 - [x] R2b `client.py` live-endpoint adapter + 11 tests — committed (`a15adce`)
-- [x] R3 tests-first (28 tests + fixtures) + implementation + Gemini review + findings addressed
-      — committed (`9670f81`, `aedc83a`)
-- [x] R4 plan approved (`~/.claude/plans/role-you-are-a-compressed-llama.md`)
+- [x] R3 tests-first (28 tests + fixtures) + implementation — committed (`9670f81`, `aedc83a`);
+      note: no Gemini review artifact survives for R3, unlike every other phase (flagged, not
+      fabricated)
 - [x] R4 tests-first (crawler/state/store/cli, ~34 new tests) + implementation + 2 Gemini review
-      passes + findings addressed — **uncommitted**, full suite green (125/125)
+      passes + findings addressed — committed (`25d379e`, `d53c365`, `8df6a51`, `b791741`,
+      `f287480`)
+- [x] `f954f9d` asset-URL-discovery fix (img/video/source src extraction) — committed, but skipped
+      the Gemini-review gate; backfilled into AI_WORKLOG as a self-flagged process gap
+- [x] R6 `.env` fix: test-first, implement, Gemini review clean — uncommitted
+- [x] R6 AI_WORKLOG backfill (R2/R2b/R3/f954f9d entries) — uncommitted
+- [x] R6 `ai-transcripts/` populated (18 sessions, secrets scanned + redacted) — uncommitted
+- [x] R6 README TODOs filled (Approach/Running/Testing + updated "what I'd add") — uncommitted
+- [x] R6 HTML project explainer + Q&A (`docs/PROJECT_OVERVIEW.html`) — uncommitted
+- [x] R6 post-audit fixes: `max-depth` default reconciled, dead `fetch_url` removed, `process()`
+      exception resilience gap fixed (test-first), `_mvhd_duration` simplified away + Axis 4
+      relaxed, README notes added — uncommitted; Gemini review unavailable in this environment
+      (flagged, not silently skipped). 124 tests passed.
+- [x] Fix noisy SVG image-metadata logging: `.svg` classifies as type `"image"` (correct) but
+      Pillow can't decode a vector format, so every SVG logged a WARNING+traceback for an
+      expected, permanent condition. `_image_meta` now short-circuits on `ext == ".svg"` before
+      Pillow, logging at DEBUG; `process()` passes `ext` through. Test-first (2 new tests in
+      `tests/test_processors.py`); full suite 126 passed. Gemini review unavailable again
+      (gemini-cli not installed); user explicitly chose to skip it for this small fix rather than
+      install the CLI — uncommitted.
 
 ## In progress
-- [ ] Commit R4 (awaiting permission), split by concern:
-      `R3-prereq: header-lie classify fix`, `R3-prereq: video mvhd duration fallback`,
-      `R4a crawler orchestration + dedup/termination`, `R4b SQLite write-through store`,
-      `R4c CLI + entrypoint + manifest + feature flag + oracle fix`, plus the small
-      cli/crawler/store review-fix diffs folded into their respective splits.
+- [ ] Present the full diff and request commit permission (now includes the SVG logging fix on
+      top of the prior R6 post-audit fixes).
 
 ## Next step
-- On permission: stage + commit the R4 splits above, then start **R5** (whatever remains beyond the
-  full-R4 scope already pulled forward here — check `plans/PLAN_R5_manifest_cli.md` for anything not
-  already covered: `--llm-fallback` end-to-end smoke test, README/AI_WORKLOG deliverables per A13).
+- Get explicit commit permission from the user, then commit in small logical pieces (deliverables
+  vs. code fixes, per CLAUDE.md §4), then re-verify `git log`/`git status` clean.
 
 ## Open questions / decisions pending
-- Transcript export mechanism for Claude Code sessions not yet chosen (decide before R6).
-- Manifest: serialize `links` per HTML record or just `link_count`? — currently just `link_count`
-  (matches `ManifestRecord.to_dict()`); revisit only if a future axis needs raw links.
-- Nit from Gemini pass 1 (JSON decode not off-thread in `client.fetch_url`) — pre-existing R2b code,
-  not touched; consider as a small follow-up, not blocking.
+- None open. This session's decisions: keep `llm_fallback.py` (documented in README as a
+  deliberate extra, not cut); fix all three small code issues (max-depth, dead code,
+  process()-exception gap) now; simplify `_mvhd_duration` away and relax `test_eval.py`'s Axis 4
+  assertion accordingly; skip Gemini review for this diff since gemini-cli isn't installed here
+  (flagged in AI_WORKLOG, not silently omitted).
